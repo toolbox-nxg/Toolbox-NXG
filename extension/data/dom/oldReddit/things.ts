@@ -175,6 +175,19 @@ export function isOwnCommentLocked (comment: Element,): boolean {
 	return !!comment.querySelector(':scope > .entry .locked-tagline',)
 }
 
+/** Class Toolbox puts on its own "locked comment" tag, so it can be told apart from Reddit's. */
+export const toolboxLockedTaglineClass = 'toolbox-locked-tagline'
+
+/**
+ * Returns Reddit's own "locked comment" tag in an old-Reddit comment's entry (ignoring the one
+ * Toolbox renders), or `null` when Reddit didn't render one.
+ */
+export function getNativeCommentLockTag (comment: Element,): HTMLElement | null {
+	return comment.querySelector<HTMLElement>(
+		`:scope > .entry .locked-tagline:not(.${toolboxLockedTaglineClass})`,
+	)
+}
+
 /** Returns the remove button anchor within a comment's button row, or `null`. */
 export function getCommentRemoveButton (comment: Element,): Element | null {
 	return comment.querySelector(':scope > .entry ul.buttons a[data-event-action="remove"]',)

@@ -8,6 +8,7 @@ import {
 	getEntry,
 	getLinkThings,
 	getListingPageLinkThings,
+	getNativeCommentLockTag,
 	getNativeRemoveButton,
 	getReportedStamp,
 	getThingApproveButton,
@@ -34,6 +35,7 @@ import {
 	getUncheckedLinkThings,
 	isOwnCommentLocked,
 	markThingSeen,
+	toolboxLockedTaglineClass,
 } from './things'
 
 afterEach(() => {
@@ -607,5 +609,28 @@ describe('isOwnCommentLocked', () => {
 		const {parent, reply,} = thread({parentLocked: true, replyLocked: false,},)
 		expect(isOwnCommentLocked(parent,),).toBe(true,)
 		expect(isOwnCommentLocked(reply,),).toBe(false,)
+	})
+})
+
+describe('getNativeCommentLockTag', () => {
+	it('returns the tag Reddit rendered in the comment\'s own entry', () => {
+		document.body.innerHTML = `
+			<div class="thing comment" id="c">
+				<div class="entry"><p class="tagline"><span class="locked-tagline" id="native">locked comment</span></p></div>
+			</div>`
+		expect(getNativeCommentLockTag(document.getElementById('c',)!,)?.id,).toBe('native',)
+	})
+
+	it('ignores the tag Toolbox renders and a locked reply\'s tag', () => {
+		document.body.innerHTML = `
+			<div class="thing comment" id="c">
+				<div class="entry"><p class="tagline"><span class="locked-tagline ${toolboxLockedTaglineClass}">locked comment</span></p></div>
+				<div class="child">
+					<div class="thing comment">
+						<div class="entry"><p class="tagline"><span class="locked-tagline">locked comment</span></p></div>
+					</div>
+				</div>
+			</div>`
+		expect(getNativeCommentLockTag(document.getElementById('c',)!,),).toBeNull()
 	})
 })

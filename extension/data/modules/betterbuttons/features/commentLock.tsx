@@ -1,7 +1,13 @@
 /** Renders a per-comment lock/unlock button and provides handlers to process new comment things. */
 import {useEffect, useState,} from 'react'
 
-import {getCommentRemoveButton, getUncheckedComments, isOwnCommentLocked,} from '../../../dom/oldReddit/things'
+import {
+	getCommentRemoveButton,
+	getNativeCommentLockTag,
+	getUncheckedComments,
+	isOwnCommentLocked,
+	toolboxLockedTaglineClass,
+} from '../../../dom/oldReddit/things'
 import {provideLocation, renderAtLocation,} from '../../../dom/uiLocations'
 import {createLifecycle,} from '../../../framework/lifecycle'
 import {positiveTextFeedback,} from '../../../store/feedback'
@@ -93,8 +99,26 @@ function CommentLockButton ({initialLocked, comment,}: CommentLockButtonProps,) 
 	)
 }
 
-function CommentLockStatus ({initialLocked, comment,}: CommentLockButtonProps,) {
+/** Props for the CommentLockStatus component. */
+interface CommentLockStatusProps extends CommentLockButtonProps {
+	/** Reddit's own "locked comment" tag, present when the page loaded with the comment locked. */
+	nativeTag: HTMLElement | null
+}
+
+/**
+ * Shows the "locked comment" tag as the lock state changes. Reddit renders its own tag for a
+ * comment that was locked at page load; that one is shown or hidden rather than adding a second.
+ */
+function CommentLockStatus ({initialLocked, comment, nativeTag,}: CommentLockStatusProps,) {
 	const [locked, setLocked,] = useState(initialLocked,)
+
+	useEffect(() => {
+		if (!nativeTag) { return }
+		nativeTag.style.display = locked ? '' : 'none'
+		return () => {
+			nativeTag.style.display = ''
+		}
+	}, [locked, nativeTag,],)
 
 	useEffect(() => {
 		const handleLockChange = (event: Event,) => {
@@ -113,11 +137,11 @@ function CommentLockStatus ({initialLocked, comment,}: CommentLockButtonProps,) 
 		}
 	}, [comment,],)
 
-	if (!locked) { return null }
+	if (!locked || nativeTag) { return null }
 
 	return (
 		<span
-			className="locked-tagline"
+			className={`locked-tagline ${toolboxLockedTaglineClass}`}
 			title="locked by this subreddit's moderators"
 		>
 			locked comment
@@ -153,8 +177,9 @@ export function createCommentLockHandlers () {
 			if (context.kind !== 'comment') { return null }
 			const comment = target.closest('.thing',)
 			if (!comment) { return null }
+			const nativeTag = getNativeCommentLockTag(comment,)
 			const initialLocked = isOwnCommentLocked(comment,)
-			return <CommentLockStatus initialLocked={initialLocked} comment={comment} />
+			return <CommentLockStatus initialLocked={initialLocked} comment={comment} nativeTag={nativeTag} />
 		},
 	)
 
