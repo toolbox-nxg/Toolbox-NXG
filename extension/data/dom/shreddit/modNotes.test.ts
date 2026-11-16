@@ -1,7 +1,7 @@
 /** Tests for findModNotesTargets. */
 
 import {afterEach, describe, expect, it,} from 'vitest'
-import {findModNotesTargets,} from './modNotes'
+import {findModNotesTargets, getOpenerAuthorSlot, readModNotesOpener,} from './modNotes'
 
 function html (markup: string,): Element {
 	const container = document.createElement('div',)
@@ -172,5 +172,44 @@ describe('findModNotesTargets', () => {
         `,)
 		const [target,] = findModNotesTargets(root,)
 		expect(target.isRemoved,).toBe(true,)
+	})
+})
+
+describe('readModNotesOpener', () => {
+	it('reads the user and item the opener names now, not when it was first seen', () => {
+		const root = html(`
+            <mod-notes-opener user-name="alice" subreddit-name="testsub"
+                thing-id="t1_one" post-id="t3_abc"></mod-notes-opener>
+        `,)
+		const opener = root.querySelector('mod-notes-opener',)!
+		opener.setAttribute('user-name', 'bob',)
+		opener.setAttribute('thing-id', 't1_two',)
+		expect(readModNotesOpener(opener,),).toEqual({
+			author: 'bob',
+			subreddit: 'testsub',
+			thingId: 't1_two',
+			postId: 't3_abc',
+			conversationId: null,
+		},)
+	})
+
+	it('returns null when the opener names no user', () => {
+		const root = html('<mod-notes-opener subreddit-name="testsub"></mod-notes-opener>',)
+		expect(readModNotesOpener(root.querySelector('mod-notes-opener',)!,),).toBeNull()
+	})
+})
+
+describe('getOpenerAuthorSlot', () => {
+	it('returns the author slot placed right after the opener', () => {
+		const root = html(
+			'<mod-notes-opener user-name="alice"></mod-notes-opener><span class="toolbox-author-slot"></span>',
+		)
+		expect(getOpenerAuthorSlot(root.querySelector('mod-notes-opener',)!,),)
+			.toBe(root.querySelector('.toolbox-author-slot',),)
+	})
+
+	it('returns null when the next element is something else', () => {
+		const root = html('<mod-notes-opener user-name="alice"></mod-notes-opener><span></span>',)
+		expect(getOpenerAuthorSlot(root.querySelector('mod-notes-opener',)!,),).toBeNull()
 	})
 })

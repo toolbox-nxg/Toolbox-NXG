@@ -10,7 +10,13 @@
 import {findCommentMetaTargets, findUsernameTargets,} from '../../dom/shreddit/comments'
 import {findCommentSortTargets, findComposerTargets,} from '../../dom/shreddit/commentThread'
 import {type CreditBarTarget, findCreditBarTargets, findHighlightCardTargets,} from '../../dom/shreddit/feed'
-import {findModNotesTargets,} from '../../dom/shreddit/modNotes'
+import {
+	findModNotesTargets,
+	getOpenerAuthorSlot,
+	type ModNotesOpenerFields,
+	modNotesOpenerIdentityAttributes,
+	readModNotesOpener,
+} from '../../dom/shreddit/modNotes'
 import {
 	findCommentFlatListTargets,
 	findPostFlatListTargets,
@@ -29,6 +35,11 @@ export interface ShredditHandlers {
 	handleListenerLoaded: () => void
 	/** MutationObserver callback that processes newly added DOM nodes. */
 	handleMutations: MutationCallback
+	/**
+	 * MutationObserver callback for attribute changes on mod-notes-opener elements; observe it with
+	 * {@link modNotesOpenerObserverOptions}.
+	 */
+	handleOpenerAttributeMutations: MutationCallback
 	/** Processes a single root element, injecting toolbox containers into any recognized Shreddit targets within it. */
 	processNode: (node: Element,) => void
 }
@@ -74,8 +85,21 @@ export function createShredditHandlers (
 				}
 			}
 		},
+		handleOpenerAttributeMutations: (mutations,) => {
+			if (!listenerReady) {
+				return
+			}
+			refreshChangedModNotesOpeners(mutations,)
+		},
 		processNode,
 	}
+}
+
+/** Observer options for {@link ShredditHandlers.handleOpenerAttributeMutations}. */
+export const modNotesOpenerObserverOptions: MutationObserverInit = {
+	attributes: true,
+	subtree: true,
+	attributeFilter: modNotesOpenerIdentityAttributes,
 }
 
 function createToolboxSpan (): HTMLSpanElement {
@@ -99,6 +123,50 @@ function createThingContainer (): HTMLDivElement {
 	return div
 }
 
+/** Provides `authorActions` in the author slot after a mod-notes-opener, for the user it names. */
+function provideModNotesAuthorActions (container: Element, fields: ModNotesOpenerFields,) {
+	const {author, subreddit, thingId, postId, conversationId,} = fields
+	if (window.location.pathname.startsWith('/mail',)) {
+		provideLocation('authorActions', container, {
+			platform: RedditPlatform.Shreddit,
+			kind: 'user',
+			author,
+			subreddit,
+			rawDetail: {conversationId,},
+		},)
+	} else {
+		provideLocation('authorActions', container, {
+			platform: RedditPlatform.Shreddit,
+			kind: 'user',
+			author,
+			subreddit,
+			thingId,
+			postId,
+		},)
+	}
+}
+
+/**
+ * Re-provides the author slot of every mod-notes-opener whose user or item attributes changed.
+ * Shreddit can update an opener in place to show a different item, which would otherwise leave
+ * the slot's buttons acting on the user the opener named when the slot was made.
+ */
+function refreshChangedModNotesOpeners (mutations: MutationRecord[],) {
+	const openers = new Set<Element>()
+	for (const mutation of mutations) {
+		if (mutation.target instanceof Element && mutation.target.localName === 'mod-notes-opener') {
+			openers.add(mutation.target,)
+		}
+	}
+	for (const opener of openers) {
+		const container = getOpenerAuthorSlot(opener,)
+		const fields = container && readModNotesOpener(opener,)
+		if (container && fields) {
+			provideModNotesAuthorActions(container, fields,)
+		}
+	}
+}
+
 function processModNotesTargets (root: Element,) {
 	for (
 		const {opener, author, subreddit, thingId, postId, conversationId, thingAncestor, isRemoved,}
@@ -106,26 +174,12 @@ function processModNotesTargets (root: Element,) {
 	) {
 		const container = createAuthorContainer()
 		opener.after(container,)
+		provideModNotesAuthorActions(container, {author, subreddit, thingId, postId, conversationId,},)
 
 		if (window.location.pathname.startsWith('/mail',)) {
-			provideLocation('authorActions', container, {
-				platform: RedditPlatform.Shreddit,
-				kind: 'user',
-				author,
-				subreddit,
-				rawDetail: {conversationId,},
-			},)
 			tagToolboxContainer(container, 'TBmodmailAuthor',)
 		} else {
 			const isComment = thingId.startsWith('t1_',)
-			provideLocation('authorActions', container, {
-				platform: RedditPlatform.Shreddit,
-				kind: 'user',
-				author,
-				subreddit,
-				thingId,
-				postId,
-			},)
 			if (isComment) {
 				tagToolboxContainer(container, 'TBcommentAuthor',)
 			} else {

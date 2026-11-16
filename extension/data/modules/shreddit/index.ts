@@ -3,7 +3,7 @@
 import {createLifecycle,} from '../../framework/lifecycle'
 import {Module,} from '../../framework/module'
 import {onSharedMutation,} from '../../util/ui/dom'
-import {createShredditHandlers,} from './dom'
+import {createShredditHandlers, modNotesOpenerObserverOptions,} from './dom'
 import {settings, type ShredditSettings,} from './settings'
 
 const self = new Module<ShredditSettings>({
@@ -19,6 +19,7 @@ const self = new Module<ShredditSettings>({
 
 	lifecycle.on(document, 'TBListenerLoaded', handlers.handleListenerLoaded, {once: true,},)
 	lifecycle.mount(onSharedMutation(handlers.handleMutations,),)
+	lifecycle.observe(document, handlers.handleOpenerAttributeMutations, modNotesOpenerObserverOptions,)
 
 	return lifecycle.cleanup
 },)

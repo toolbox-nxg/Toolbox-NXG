@@ -41,27 +41,59 @@ export function findModNotesTargets (root: Element,): ModNotesTarget[] {
 		if (opener.closest('[id^="feed-post-credit-bar-"]',)) { continue }
 		if (opener.closest('[slot="content"]',)) { continue }
 		if (opener.closest('[slot="commentAvatar"]',)) { continue }
-		if (opener.nextElementSibling?.classList.contains('toolbox-author-slot',)) { continue }
+		if (getOpenerAuthorSlot(opener,)) { continue }
 
-		const author = opener.getAttribute('user-name',)
-		const subreddit = opener.getAttribute('subreddit-name',)
-		if (!author || !subreddit) { continue }
+		const fields = readModNotesOpener(opener,)
+		if (!fields) { continue }
 
-		const ancestor = opener.closest('shreddit-comment',)
-			?? opener.closest('shreddit-post',)
-			?? opener.closest('mod-queue-list-item',)
-		// The opener normally carries the fullname, but fall back to the enclosing comment or
-		// post so a native note written from here is still attached to the item.
-		const thingId = opener.getAttribute('thing-id',)
-			|| ancestorFullname(ancestor,)
-		const postId = opener.getAttribute('post-id',) ?? ''
-		const conversationId = opener.getAttribute('conversation-id',)
+		const ancestor = getOpenerThing(opener,)
 		const thingAncestor = ancestor && !ancestor.querySelector(':scope > .toolbox-thing-slot',)
 			? ancestor
 			: null
 		const removed = ancestor ? isThingRemoved(ancestor,) : false
 
-		results.push({opener, author, subreddit, thingId, postId, conversationId, thingAncestor, isRemoved: removed,},)
+		results.push({opener, ...fields, thingAncestor, isRemoved: removed,},)
 	}
 	return results
+}
+
+/** The shreddit-comment, shreddit-post or mod-queue-list-item a mod-notes-opener belongs to. */
+function getOpenerThing (opener: Element,): Element | null {
+	return opener.closest('shreddit-comment',)
+		?? opener.closest('shreddit-post',)
+		?? opener.closest('mod-queue-list-item',)
+}
+
+/** The user and item a mod-notes-opener currently names. */
+export type ModNotesOpenerFields = Pick<
+	ModNotesTarget,
+	'author' | 'subreddit' | 'thingId' | 'postId' | 'conversationId'
+>
+
+/**
+ * Reads the user and item a mod-notes-opener names, from its attributes as they are now.
+ * Returns `null` when it names no user or subreddit.
+ */
+export function readModNotesOpener (opener: Element,): ModNotesOpenerFields | null {
+	const author = opener.getAttribute('user-name',)
+	const subreddit = opener.getAttribute('subreddit-name',)
+	if (!author || !subreddit) { return null }
+	// The opener normally carries the fullname, but fall back to the enclosing comment or
+	// post so a native note written from here is still attached to the item.
+	const thingId = opener.getAttribute('thing-id',) || ancestorFullname(getOpenerThing(opener,),)
+	const postId = opener.getAttribute('post-id',) ?? ''
+	const conversationId = opener.getAttribute('conversation-id',)
+	return {author, subreddit, thingId, postId, conversationId,}
+}
+
+/** Attributes whose change means a mod-notes-opener now names a different user or item. */
+export const modNotesOpenerIdentityAttributes = ['user-name', 'subreddit-name', 'thing-id', 'post-id',]
+
+/**
+ * Returns the Toolbox author slot placed directly after a mod-notes-opener, or `null` when the
+ * opener hasn't been given one.
+ */
+export function getOpenerAuthorSlot (opener: Element,): Element | null {
+	const next = opener.nextElementSibling
+	return next?.classList.contains('toolbox-author-slot',) ? next : null
 }
