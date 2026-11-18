@@ -11,6 +11,7 @@ const isModSub = vi.hoisted(() => vi.fn())
 const getCurrentUser = vi.hoisted(() => vi.fn())
 const positiveTextFeedback = vi.hoisted(() => vi.fn())
 const openRemovalReasonOverlay = vi.hoisted(() => vi.fn())
+const isRemovalOverlayActive = vi.hoisted(() => vi.fn())
 const proposeOrApprove = vi.hoisted(() => vi.fn())
 const proposeOrLock = vi.hoisted(() => vi.fn())
 const proposeOrUnlock = vi.hoisted(() => vi.fn())
@@ -23,7 +24,7 @@ const proposeOrRemove = vi.hoisted(() => vi.fn())
 vi.mock('../../../api/resources/modSubs', () => ({isModSub,}),)
 vi.mock('../../../api/resources/me', () => ({getCurrentUser,}),)
 vi.mock('../../../store/feedback', () => ({positiveTextFeedback,}),)
-vi.mock('../../removalreasons/overlayOpener', () => ({openRemovalReasonOverlay,}),)
+vi.mock('../../removalreasons/overlayOpener', () => ({isRemovalOverlayActive, openRemovalReasonOverlay,}),)
 vi.mock('../../shared/proposals/gateway', () => ({
 	proposeOrApprove,
 	proposeOrLock,
@@ -108,6 +109,7 @@ beforeEach(() => {
 		fn.mockResolvedValue('performed',)
 	}
 	openRemovalReasonOverlay.mockReturnValue(true,)
+	isRemovalOverlayActive.mockReturnValue(true,)
 },)
 
 afterEach(() => {
@@ -149,6 +151,33 @@ describe('FlatListModActions', () => {
 		expect(removeButton.classList.contains('toolbox-removal-reason-remove',),).toBe(true,)
 		expect(removeButton.dataset.id,).toBe('t3_x',)
 		expect(removeButton.dataset.subreddit,).toBe('sub',)
+	})
+
+	it('leaves the Toolbox Remove to the removal overlay while removal reasons is active', async () => {
+		const host = await render(postProps(),)
+		await click(buttonByText(host, 'Remove',),)
+		expect(proposeOrRemove,).not.toHaveBeenCalled()
+		expect(buttonByText(host, 'Remove',),).toBeTruthy()
+	})
+
+	it('removes directly from the Toolbox Remove when removal reasons is off', async () => {
+		isRemovalOverlayActive.mockReturnValue(false,)
+		const host = await render(postProps(),)
+		await click(buttonByText(host, 'Remove',),)
+		expect(proposeOrRemove,).toHaveBeenCalledWith(
+			{subreddit: 'sub', itemId: 't3_x', itemKind: 'post', link: '/r/sub/x/',},
+			false,
+		)
+		expect(buttonByText(host, 'removed',),).toBeTruthy()
+	})
+
+	it('shows feedback when the direct removal is captured for review', async () => {
+		isRemovalOverlayActive.mockReturnValue(false,)
+		proposeOrRemove.mockResolvedValue('captured',)
+		const host = await render(postProps(),)
+		await click(buttonByText(host, 'Remove',),)
+		expect(positiveTextFeedback,).toHaveBeenCalledWith('Removal sent for review',)
+		expect(buttonByText(host, 'Remove',),).toBeTruthy()
 	})
 
 	it('shows Distinguish on the viewer\'s own comment and hides post-only actions', async () => {

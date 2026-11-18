@@ -28,7 +28,7 @@ import {useIsMod,} from '../../../shared/controls/useIsMod'
 import {positiveTextFeedback,} from '../../../store/feedback'
 import createLogger from '../../../util/infra/logging'
 import {classes,} from '../../../util/ui/reactMount'
-import {openRemovalReasonOverlay,} from '../../removalreasons/overlayOpener'
+import {isRemovalOverlayActive, openRemovalReasonOverlay,} from '../../removalreasons/overlayOpener'
 import {
 	type ProposalContext,
 	proposeOrApprove,
@@ -98,6 +98,10 @@ interface ModActionButtonProps {
 	onPerformed?: () => void
 	/** Terminal label shown after a successful one-shot perform (e.g. "spammed"); omit for toggles. */
 	performedLabel?: string
+	/** Extra class names for the link (e.g. a marker a document-level handler looks for). */
+	className?: string
+	/** `data-*` attributes for the link, read by document-level handlers. */
+	dataAttributes?: Record<`data-${string}`, string>
 }
 
 /**
@@ -106,7 +110,7 @@ interface ModActionButtonProps {
  * Shreddit's full-post overlay link so the action fires instead of navigating to the post.
  */
 function ModActionButton (
-	{label, title, run, capturedMessage, onPerformed, performedLabel,}: ModActionButtonProps,
+	{label, title, run, capturedMessage, onPerformed, performedLabel, className, dataAttributes,}: ModActionButtonProps,
 ) {
 	const [state, setState,] = useState<ButtonState>('idle',)
 
@@ -141,7 +145,9 @@ function ModActionButton (
 
 	return (
 		<FlatListAction
+			{...dataAttributes}
 			className={classes(
+				className,
 				state === 'pending' && 'is-pending',
 				state === 'error' && 'is-error',
 			)}
@@ -241,17 +247,21 @@ export function FlatListModActions (
 				// Toolbox Remove, rendered here so it sits right after Spam (the two removal actions
 				// grouped, Spam first). It carries `toolbox-removal-reason-remove` so the removalreasons
 				// document-level capture handler routes the click to the removal overlay - the same
-				// markup contract removalreasons relies on; this component only emits it. No `onClick`:
-				// the click must bubble to that document-level handler, so {@link FlatListAction} leaves
-				// propagation untouched.
-				<FlatListAction
+				// markup contract removalreasons relies on. That handler stops the click in the capture
+				// phase, so this button's own `run` only fires when removal reasons is off, and then
+				// removes directly (no reasons) instead of doing nothing.
+				<ModActionButton
+					label="Remove"
+					title="Remove this item"
+					performedLabel="removed"
+					capturedMessage="Removal sent for review"
 					className="toolbox-removal-reason-remove"
-					title="Remove this item (opens the removal-reason options)"
-					data-id={itemId}
-					data-subreddit={subreddit}
-				>
-					Remove
-				</FlatListAction>
+					dataAttributes={{'data-id': itemId, 'data-subreddit': subreddit,}}
+					run={() =>
+						isRemovalOverlayActive()
+							? Promise.resolve('handed-off' as const,)
+							: proposeOrRemove(ctx, false,)}
+				/>
 			)}
 			{
 				/*
