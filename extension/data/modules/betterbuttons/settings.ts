@@ -20,7 +20,8 @@ export const settings = defineSettings(
 		{
 			id: 'removeRemoveConfirmation',
 			sharedPolicy: 'raw',
-			description: 'Remove remove/approve confirmation when removing items.',
+			description:
+				'Remove remove/approve confirmation when removing items. Spam also skips removal reasons and removes in one click.',
 			type: 'boolean',
 			default: false,
 			advanced: true,

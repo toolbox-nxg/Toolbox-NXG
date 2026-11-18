@@ -119,6 +119,7 @@ vi.mock('../../dom/uiLocations', () => ({
 
 import {pageDetails,} from '../../util/reddit/pageContext'
 import {createRemovalReasonsHandlers, injectRemoveButton,} from './dom'
+import {ONE_CLICK_SPAM_CLASS,} from './overlayOpener'
 import {settings as settingDefs,} from './settings'
 import type {RemovalReasonsSettings,} from './settings'
 
@@ -715,6 +716,50 @@ describe('createRemovalReasonsHandlers', () => {
 		expect(document.querySelector('.thing',)!.classList.contains('spammed',),).toBe(true,)
 		expect(document.querySelector('.togglebutton',)!.textContent,).toBe('spammed',)
 		expect(showRemovalReasonsOverlay,).not.toHaveBeenCalled()
+	})
+
+	it('removes as spam in one click when Better Buttons skips the remove confirmation', async () => {
+		document.body.classList.add(ONE_CLICK_SPAM_CLASS,)
+		try {
+			document.body.innerHTML = `
+            <div class="thing link" data-fullname="t3_post" data-subreddit="testsub">
+                <span class="remove-button">
+                    <button class="togglebutton" data-event-action="spam">spam</button>
+                </span>
+            </div>
+        `
+			const event = makeClick(document.querySelector('.togglebutton',)!,)
+
+			await createRemovalReasonsHandlers(handlerSettings,).handleClick(event,)
+
+			expect(event.preventDefault,).toHaveBeenCalled()
+			expect(removeThing,).toHaveBeenCalledWith('t3_post', true,)
+			expect(document.querySelector('.togglebutton',)!.textContent,).toBe('spammed',)
+			expect(showRemovalReasonsOverlay,).not.toHaveBeenCalled()
+		} finally {
+			document.body.classList.remove(ONE_CLICK_SPAM_CLASS,)
+		}
+	})
+
+	it('still opens the overlay for a plain remove when Better Buttons skips the remove confirmation', async () => {
+		document.body.classList.add(ONE_CLICK_SPAM_CLASS,)
+		try {
+			document.body.innerHTML = `
+            <div class="thing link" data-fullname="t3_post" data-subreddit="testsub">
+                <span class="remove-button">
+                    <button class="togglebutton" data-event-action="remove">remove</button>
+                </span>
+            </div>
+        `
+			const event = makeClick(document.querySelector('.togglebutton',)!,)
+
+			await createRemovalReasonsHandlers(handlerSettings,).handleClick(event,)
+
+			expect(removeThing,).not.toHaveBeenCalled()
+			expect(showRemovalReasonsOverlay,).toHaveBeenCalledOnce()
+		} finally {
+			document.body.classList.remove(ONE_CLICK_SPAM_CLASS,)
+		}
 	})
 
 	it('flags the removal overlay as spam when the old Reddit spam button is clicked without shift', async () => {

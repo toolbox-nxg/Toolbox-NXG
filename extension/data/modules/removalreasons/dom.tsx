@@ -38,7 +38,7 @@ import {
 } from './components/RemovalReasonsOverlay'
 import {syncNativeReasons,} from './features/syncNativeReasons'
 import {getNativeReasons, getRemovalReasons,} from './moduleapi'
-import {setRemovalOverlayOpener,} from './overlayOpener'
+import {ONE_CLICK_SPAM_CLASS, setRemovalOverlayOpener,} from './overlayOpener'
 import {
 	defaultLogTitle,
 	defaultRemovalBan,
@@ -1136,7 +1136,13 @@ export function createRemovalReasonsHandlers ({
 			if (!element) { return }
 
 			const isToolboxRemove = element.classList.contains('toolbox-removal-reason-remove',)
-			if (event.shiftKey) {
+			// Better Buttons' "remove confirmation" setting makes old Reddit's native spam button a
+			// one-click spam removal with no reasons, like the legacy toolbox. It takes the same
+			// direct-removal path as a shift-click.
+			const isOneClickSpam = isOldReddit && !isToolboxRemove
+				&& document.body.classList.contains(ONE_CLICK_SPAM_CLASS,)
+				&& !!element.querySelector('[data-event-action="spam"]',)
+			if (event.shiftKey || isOneClickSpam) {
 				if (isToolboxRemove) {
 					event.preventDefault()
 					event.stopPropagation()

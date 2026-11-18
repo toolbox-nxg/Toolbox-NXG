@@ -3,6 +3,7 @@ import {createLifecycle,} from '../../framework/lifecycle'
 import {Module,} from '../../framework/module'
 import {betterButtons,} from '../../framework/moduleIds'
 import {isMod,} from '../../util/reddit/pageContext'
+import {ONE_CLICK_SPAM_CLASS,} from '../removalreasons/overlayOpener'
 import {createAutoApproveHandlers,} from './features/autoApprove'
 import {createAutoIgnoreReportsHandlers,} from './features/autoIgnoreReports'
 import {createCommentLockHandlers,} from './features/commentLock'
@@ -55,6 +56,9 @@ export default new Module<BetterButtonsSettings>({
 	}
 	if (removeRemoveConfirmation) {
 		const {handleApproveClick, handleRemoveClick,} = createRemoveConfirmationHandlers()
+		// Tells removal reasons to let the native spam button remove in one click, skipping the overlay.
+		document.body.classList.add(ONE_CLICK_SPAM_CLASS,)
+		lifecycle.mount(() => document.body.classList.remove(ONE_CLICK_SPAM_CLASS,))
 		lifecycle.delegate(document.body, 'click', '.flat-list .approve-button .togglebutton', handleApproveClick,)
 		lifecycle.delegate(
 			document.body,

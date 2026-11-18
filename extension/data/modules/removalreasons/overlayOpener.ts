@@ -6,6 +6,14 @@
  * provider-injection pattern used by the proposals gateway (`setCurrentUserProvider`).
  */
 
+/**
+ * Body class Better Buttons sets while its "Remove remove/approve confirmation" setting is on. The
+ * removal-reasons click handler checks it synchronously (it must decide before `preventDefault`) and
+ * lets old Reddit's native spam button remove as spam in one click instead of opening the overlay,
+ * matching the legacy toolbox.
+ */
+export const ONE_CLICK_SPAM_CLASS = 'toolbox-one-click-spam'
+
 /** Options accepted by the removal-reasons overlay opener. */
 export interface OpenRemovalOverlayOptions {
 	/** Fullname of the thing to remove (`t3_...`/`t1_...`). */
