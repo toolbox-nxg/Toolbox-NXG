@@ -40,10 +40,13 @@ export function setRemovalOverlayOpener (fn: Opener | null,): void {
 }
 
 /**
- * Opens the removal-reasons overlay for a thing. A no-op when the removalreasons module is not
- * active (no opener registered), so callers never need to guard on it.
+ * Opens the removal-reasons overlay for a thing. Does nothing when the removalreasons module is
+ * not active (no opener registered); the return value tells callers so they can act directly.
  * @param options Which thing to remove, and whether to remove it as spam.
+ * @returns `true` if the overlay was opened, `false` when removal reasons isn't active.
  */
-export function openRemovalReasonOverlay (options: OpenRemovalOverlayOptions,): void {
-	opener?.(options,)
+export function openRemovalReasonOverlay (options: OpenRemovalOverlayOptions,): boolean {
+	if (!opener) { return false }
+	opener(options,)
+	return true
 }

@@ -36,6 +36,7 @@ import {
 	proposeOrLock,
 	proposeOrMarkNsfw,
 	type ProposeOrPerformResult,
+	proposeOrRemove,
 	proposeOrSticky,
 	proposeOrUnlock,
 	proposeOrUnsticky,
@@ -86,8 +87,11 @@ interface ModActionButtonProps {
 	label: string
 	/** Accessible tooltip describing the action. */
 	title: string
-	/** Performs the action via the gateway. */
-	run: () => Promise<ProposeOrPerformResult>
+	/**
+	 * Performs the action via the gateway. `'handed-off'` means another surface (the removal
+	 * overlay) took over, so the button just returns to idle.
+	 */
+	run: () => Promise<ProposeOrPerformResult | 'handed-off'>
 	/** Feedback shown when the action was captured for review instead of performed. */
 	capturedMessage: string
 	/** Called after a real (`'performed'`) action - lets the parent flip toggle state. */
@@ -112,7 +116,9 @@ function ModActionButton (
 		setState('pending',)
 		try {
 			const result = await run()
-			if (result === 'captured') {
+			if (result === 'handed-off') {
+				setState('idle',)
+			} else if (result === 'captured') {
 				// Captured for review - nothing changed on Reddit, so keep the original label.
 				positiveTextFeedback(capturedMessage,)
 				setState('idle',)
@@ -213,19 +219,23 @@ export function FlatListModActions (
 	return (
 		<>
 			{!removed && (
-				<FlatListAction
-					title="Remove as spam (opens the removal-reason options)"
-					onClick={() => {
+				// Opens the removal overlay flagged as spam. With the Removal Reasons module off there is
+				// no overlay, so it removes as spam directly instead of doing nothing.
+				<ModActionButton
+					label="Spam"
+					title="Remove as spam"
+					performedLabel="spammed"
+					capturedMessage="Spam removal sent for review"
+					run={() =>
 						openRemovalReasonOverlay({
-							thingID: itemId,
-							thingSubreddit: subreddit,
-							isComment: itemKind === 'comment',
-							spam: true,
-						},)
-					}}
-				>
-					Spam
-				</FlatListAction>
+								thingID: itemId,
+								thingSubreddit: subreddit,
+								isComment: itemKind === 'comment',
+								spam: true,
+							},)
+							? Promise.resolve('handed-off' as const,)
+							: proposeOrRemove(ctx, true,)}
+				/>
 			)}
 			{!removed && (
 				// Toolbox Remove, rendered here so it sits right after Spam (the two removal actions

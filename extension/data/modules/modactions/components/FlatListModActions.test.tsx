@@ -18,6 +18,7 @@ const proposeOrDistinguish = vi.hoisted(() => vi.fn())
 const proposeOrSticky = vi.hoisted(() => vi.fn())
 const proposeOrUnsticky = vi.hoisted(() => vi.fn())
 const proposeOrMarkNsfw = vi.hoisted(() => vi.fn())
+const proposeOrRemove = vi.hoisted(() => vi.fn())
 
 vi.mock('../../../api/resources/modSubs', () => ({isModSub,}),)
 vi.mock('../../../api/resources/me', () => ({getCurrentUser,}),)
@@ -31,6 +32,7 @@ vi.mock('../../shared/proposals/gateway', () => ({
 	proposeOrSticky,
 	proposeOrUnsticky,
 	proposeOrMarkNsfw,
+	proposeOrRemove,
 }),)
 vi.mock('../../../util/ui/reactMount', () => ({
 	classes: (...stuff: unknown[]) => stuff.flat().filter(Boolean,).join(' ',),
@@ -100,10 +102,12 @@ beforeEach(() => {
 			proposeOrSticky,
 			proposeOrUnsticky,
 			proposeOrMarkNsfw,
+			proposeOrRemove,
 		]
 	) {
 		fn.mockResolvedValue('performed',)
 	}
+	openRemovalReasonOverlay.mockReturnValue(true,)
 },)
 
 afterEach(() => {
@@ -263,6 +267,33 @@ describe('FlatListModActions', () => {
 			isComment: false,
 			spam: true,
 		},)
+	})
+
+	it('does not remove directly when the removal overlay opens', async () => {
+		const host = await render(postProps(),)
+		await click(buttonByText(host, 'Spam',),)
+		expect(proposeOrRemove,).not.toHaveBeenCalled()
+		expect(buttonByText(host, 'Spam',),).toBeTruthy()
+	})
+
+	it('removes as spam directly when removal reasons is off', async () => {
+		openRemovalReasonOverlay.mockReturnValue(false,)
+		const host = await render(postProps(),)
+		await click(buttonByText(host, 'Spam',),)
+		expect(proposeOrRemove,).toHaveBeenCalledWith(
+			{subreddit: 'sub', itemId: 't3_x', itemKind: 'post', link: '/r/sub/x/',},
+			true,
+		)
+		expect(buttonByText(host, 'spammed',),).toBeTruthy()
+	})
+
+	it('shows feedback when the direct spam removal is captured for review', async () => {
+		openRemovalReasonOverlay.mockReturnValue(false,)
+		proposeOrRemove.mockResolvedValue('captured',)
+		const host = await render(postProps(),)
+		await click(buttonByText(host, 'Spam',),)
+		expect(positiveTextFeedback,).toHaveBeenCalledWith('Spam removal sent for review',)
+		expect(buttonByText(host, 'Spam',),).toBeTruthy()
 	})
 
 	it('opens the removal overlay as a comment removal on comments', async () => {
