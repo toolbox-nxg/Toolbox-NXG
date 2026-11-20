@@ -173,8 +173,9 @@ a {
 	--toolbox-submission-bg: rgb(241 241 241);
 	--toolbox-highlight-bg: rgb(255 248 213);
 
-	--toolbox-z-backdrop: 2147483644;
-	--toolbox-z-window: 2147483645;
+	/* Windows sit well below popups so util/ui/windowStack.ts can raise them one at a time. */
+	--toolbox-z-backdrop: 2147480000;
+	--toolbox-z-window: 2147480001;
 	--toolbox-z-popup: 2147483646;
 	--toolbox-z-toast: 2147483647;
 

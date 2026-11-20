@@ -7,6 +7,7 @@ import {createRoot,} from 'react-dom/client'
 import {onDOMAttach,} from './dom'
 import {clampIntoViewport,} from './drawPosition'
 import {appendUserStyleElement, getDocumentUserStyleElement, getUserStyleSheet,} from './userStyles'
+import {bringWindowToFront, stackingRoot,} from './windowStack'
 
 import browser from 'webextension-polyfill'
 import {type Lifecycle,} from '../../framework/lifecycle'
@@ -145,11 +146,6 @@ interface PopupRegistryEntry {
 // showConfigOverlay (config/components/ConfigOverlay.tsx).
 const popupRegistry = new Map<string, PopupRegistryEntry>()
 
-// Monotonically increasing z-index handed out on each reveal so the most recently
-// revealed popup sits above all the others. Starts below makeDraggable's drag value
-// (2147483647) and the in-drag layer, leaving headroom beneath the max int.
-let topPopupZIndex = 2147483000
-
 /**
  * Brings an already-open popup back to the user: raises it above other popups,
  * snaps it back on-screen if it was dragged out of view, and moves focus into it.
@@ -164,8 +160,7 @@ function revealPopupHost (host: HTMLElement,): void {
 	if (!dialog) { return }
 
 	// Raise above every other popup.
-	topPopupZIndex += 1
-	dialog.style.zIndex = String(topPopupZIndex,)
+	bringWindowToFront(stackingRoot(dialog,),)
 
 	// Recover into the viewport, but only if it has been dragged (partly) off-screen
 	// - a popup the user can already see should stay exactly where they left it.

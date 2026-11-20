@@ -3,6 +3,7 @@
 import {type MouseEventHandler, type ReactNode, useId, useRef,} from 'react'
 import {useMountLayoutEffect,} from '../../util/ui/hooks'
 import {classes,} from '../../util/ui/reactMount'
+import {bringWindowToFront, registerWindow, stackingRoot,} from '../../util/ui/windowStack'
 
 /**
  * Makes `dragEl` draggable by mouse, using `handleEl` as the drag initiator.
@@ -14,8 +15,6 @@ function makeDraggable (dragEl: HTMLElement, handleEl: HTMLElement = dragEl,): v
 		const rect = dragEl.getBoundingClientRect()
 		const deltaX = rect.left + window.scrollX - event.pageX
 		const deltaY = rect.top + window.scrollY - event.pageY
-		const originalZIndex = dragEl.style.zIndex
-		dragEl.style.zIndex = '2147483647'
 		function onMouseMove (ev: MouseEvent,) {
 			dragEl.style.left = `${deltaX + ev.pageX}px`
 			dragEl.style.top = `${deltaY + ev.pageY}px`
@@ -24,7 +23,6 @@ function makeDraggable (dragEl: HTMLElement, handleEl: HTMLElement = dragEl,): v
 		}
 		function onMouseUp () {
 			document.documentElement.removeEventListener('mousemove', onMouseMove,)
-			dragEl.style.zIndex = originalZIndex
 		}
 		document.documentElement.addEventListener('mousemove', onMouseMove,)
 		document.documentElement.addEventListener('mouseup', onMouseUp, {once: true,},)
@@ -76,6 +74,10 @@ export const Window = ({
 	const titleId = useId()
 
 	useMountLayoutEffect(() => {
+		// A newly opened window starts on top of any already open.
+		const stackEl = windowRef.current ? stackingRoot(windowRef.current,) : undefined
+		const unregister = stackEl ? registerWindow(stackEl,) : undefined
+		if (stackEl) { bringWindowToFront(stackEl,) }
 		if (draggable && windowRef.current != null && windowHeaderRef.current != null) {
 			if (initialPosition) {
 				windowRef.current.style.top = `${initialPosition.top}px`
@@ -91,6 +93,7 @@ export const Window = ({
 		)
 		firstFocusable?.focus({preventScroll: true,},)
 		return () => {
+			unregister?.()
 			// Restore focus to whatever held it before the window opened, but only
 			// if that element is still in the document and able to take focus.
 			if (previouslyFocused && previouslyFocused !== document.body && previouslyFocused.isConnected) {
@@ -120,6 +123,8 @@ export const Window = ({
 				className,
 			)}
 			onClick={handleClick}
+			// Capture phase so the window is raised before a title-bar drag starts.
+			onMouseDownCapture={(event,) => bringWindowToFront(stackingRoot(event.currentTarget,),)}
 		>
 			<div ref={windowHeaderRef} className={css.header}>
 				<div id={titleId} className={css.title}>{title}</div>
