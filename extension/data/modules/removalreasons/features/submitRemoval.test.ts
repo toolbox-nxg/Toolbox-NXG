@@ -54,6 +54,14 @@ vi.mock('../../shared/usernotes/store', () => ({publishSubredditNotes,}),)
 
 vi.mock('../../shared/proposals/gateway', () => ({removeAllUserContent,}),)
 
+// The ModTeam reply retry pauses before resending; skip the wait.
+vi.mock('../../../util/data/async', async (importOriginal,) => ({
+	...await importOriginal<typeof import('../../../util/data/async')>(),
+	delay: vi.fn(() => Promise.resolve()),
+}),)
+
+import {RedditApiError,} from '../../../api/parsers/redditMutation'
+import type {RequestError,} from '../../../api/transport/http'
 import {clearMessageLinks,} from '../../shared/usernotes/messageLinkCache'
 import {submitRemoval,} from './submitRemoval'
 
@@ -322,5 +330,76 @@ describe('submitRemoval ban with remove-all', () => {
 		expect(removeAllUserContent,).not.toHaveBeenCalled()
 		const {banMessage,} = banUser.mock.calls[0]![0] as {banMessage: string}
 		expect(banMessage,).not.toContain('have been removed',)
+	})
+})
+
+describe('submitRemoval reply as the subreddit', () => {
+	const asSubreddit = (overrides: Partial<SubmitRemovalParams> = {},) =>
+		makeParams({reasonCommentAsSubreddit: true, leaveUsernote: false, ...overrides,},)
+
+	/** A non-2xx rejection as the transport raises it, carrying Reddit's JSON body. */
+	const httpRefusal = (status: number, body: unknown,): RequestError => {
+		const error: RequestError = new Error('Response returned non-2xx status code',)
+		error.response = new Response(JSON.stringify(body,), {status,},)
+		return error
+	}
+
+	it('locks the thread only after the ModTeam reply is sent', async () => {
+		sendOfficialRemovalMessage.mockResolvedValue(undefined,)
+
+		const result = await submitRemoval(asSubreddit({actionLockThread: true,},), () => {},)
+
+		expect(result.ok,).toBe(true,)
+		expect(lock,).toHaveBeenCalledWith('t1_comment',)
+		expect(sendOfficialRemovalMessage.mock.invocationCallOrder[0]!,).toBeLessThan(
+			lock.mock.invocationCallOrder[0]!,
+		)
+	})
+
+	it('retries once when Reddit refuses the reply, then succeeds', async () => {
+		sendOfficialRemovalMessage
+			.mockRejectedValueOnce(httpRefusal(400, {message: 'Cannot do this as testsub-ModTeam',},),)
+			.mockResolvedValueOnce(undefined,)
+
+		const result = await submitRemoval(asSubreddit(), () => {},)
+
+		expect(result.ok,).toBe(true,)
+		expect(sendOfficialRemovalMessage,).toHaveBeenCalledTimes(2,)
+	})
+
+	it('reports Reddit\'s own reason when the retry is refused too, and still locks', async () => {
+		sendOfficialRemovalMessage.mockRejectedValue(
+			new RedditApiError([['FORBIDDEN', 'Cannot do this as testsub-ModTeam',],],),
+		)
+
+		const result = await submitRemoval(asSubreddit({actionLockThread: true,},), () => {},)
+
+		expect(sendOfficialRemovalMessage,).toHaveBeenCalledTimes(2,)
+		expect(lock,).toHaveBeenCalledWith('t1_comment',)
+		expect(result,).toEqual({
+			ok: false,
+			error: 'error: failed to post reply as ModTeam account (Cannot do this as testsub-ModTeam)',
+		},)
+	})
+
+	it('does not resend after a network failure, since the reply may have posted', async () => {
+		sendOfficialRemovalMessage.mockRejectedValue(new Error('Failed to fetch',),)
+
+		const result = await submitRemoval(asSubreddit(), () => {},)
+
+		expect(sendOfficialRemovalMessage,).toHaveBeenCalledOnce()
+		expect(result.ok,).toBe(false,)
+	})
+
+	it('reports both failures when the reply and the lock fail', async () => {
+		sendOfficialRemovalMessage.mockRejectedValue(new Error('Failed to fetch',),)
+		lock.mockRejectedValueOnce(new Error('nope',),)
+
+		const result = await submitRemoval(asSubreddit({actionLockThread: true,},), () => {},)
+
+		expect(result,).toEqual({
+			ok: false,
+			error: 'errors: failed to post reply as ModTeam account (Failed to fetch); failed to lock post',
+		},)
 	})
 })

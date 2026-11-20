@@ -1,7 +1,7 @@
 /** Helpers for sending Reddit mutation (write) API requests and interpreting the standard `{json:{errors,data}}` envelope. */
 
 import {apiOauthPOST,} from '../transport/http'
-import type {RequestBody,} from '../transport/http'
+import type {RequestBody, RequestError,} from '../transport/http'
 
 /**
  * A Reddit API error tuple: `[error_code, human_readable_message, optional_field]`.
@@ -95,6 +95,49 @@ export async function postRedditApi<T, R,> (
 		return parseRedditApiResponse<T, R>(response, {validator,},)
 	}
 	return parseRedditApiResponse<T>(response,)
+}
+
+/**
+ * Whether Reddit answered and refused a request, as opposed to the request never completing.
+ * A refusal means nothing was written, so the request is safe to send again; after a network
+ * failure the write may have landed anyway.
+ */
+export function isRedditRefusal (error: unknown,): boolean {
+	if (error instanceof RedditApiError) { return true }
+	const response = error instanceof Error ? (error as RequestError).response : undefined
+	return !!response && response.status >= 400 && response.status < 500
+}
+
+/**
+ * Reddit's own explanation of a failed request: the `json.errors` text of a mutation envelope,
+ * or the `message`/`explanation`/`reason` of a non-2xx body, falling back to the error's message.
+ */
+export async function describeRedditError (error: unknown,): Promise<string> {
+	if (!(error instanceof Error)) { return String(error,) }
+	if (error instanceof RedditApiError) { return error.message }
+	const response = (error as RequestError).response
+	if (!response) { return error.message }
+	let text = ''
+	try {
+		text = await response.clone().text()
+	} catch {
+		return `${error.message} (${response.status})`
+	}
+	try {
+		const body = JSON.parse(text,) as {
+			message?: unknown
+			explanation?: unknown
+			reason?: unknown
+			json?: {errors?: RedditApiErrorTuple[]}
+		}
+		const tupleText = body.json?.errors?.map((tuple,) => tuple[1] || tuple[0]).join('; ',)
+		for (const candidate of [body.explanation, tupleText, body.message, body.reason,]) {
+			if (typeof candidate === 'string' && candidate.trim()) { return candidate.trim() }
+		}
+	} catch {
+		// Not JSON; use the raw text below.
+	}
+	return text.trim() ? text.trim().slice(0, 300,) : `${error.message} (${response.status})`
 }
 
 /** POSTs to a Reddit API endpoint and discards the response body. */

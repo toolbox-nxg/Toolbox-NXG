@@ -8,6 +8,7 @@
  * sensitive; their construction must not change shape.
  */
 
+import {describeRedditError, isRedditRefusal,} from '../../../api/parsers/redditMutation'
 import {postComment,} from '../../../api/resources/comments'
 import {flairPost,} from '../../../api/resources/flair'
 import {archiveModmail, sendModmail,} from '../../../api/resources/modmail'
@@ -23,6 +24,7 @@ import {
 	sendOfficialRemovalMessage,
 } from '../../../api/resources/things'
 import {removalReasons,} from '../../../framework/moduleIds'
+import {delay,} from '../../../util/data/async'
 import {removeQuotes,} from '../../../util/data/string'
 import createLogger from '../../../util/infra/logging'
 import type {RemovalTarget,} from '../../../util/wiki/schemas/proposals/schema'
@@ -58,6 +60,9 @@ import {
 import type {NoteDestination,} from '../schema'
 
 const log = createLogger(removalReasons,)
+
+/** Pause before retrying a ModTeam reply Reddit refused right after the removal. */
+export const officialReplyRetryDelayMs = 1500
 
 /**
  * Renders a failed API call as status plus response body, for log lines that are the only
@@ -373,27 +378,32 @@ export async function submitRemoval (
 
 		const msg = logLink !== null ? reasonText.replace('{loglink}', logLink,) : reasonText
 
-		if (actionLockThread) {
-			try {
-				await lock(data.fullname,)
-			} catch (err) {
-				log.error(`error locking ${data.fullname}:`, err,)
-				return {ok: false, error: lockPostError,}
-			}
-		}
-
 		const notifyByModmail = !issueBan && (reasonType === 'pm' || reasonType === 'both')
 		const notifyByReply = reasonType === 'reply' || reasonType === 'both'
 
+		// Reddit sometimes refuses the ModTeam reply ("Cannot do this as <sub>-ModTeam") when it
+		// lands right after the removal. A refusal writes nothing, so it is retried once after a
+		// pause; a network failure is not, since that reply may have been posted anyway.
 		const sendReplyAsSubreddit = async () => {
-			try {
-				await sendOfficialRemovalMessage({
+			const send = () =>
+				sendOfficialRemovalMessage({
 					fullname: data.fullname,
 					message: msg,
 					lockComment: actionLockComment,
 				},)
-			} catch {
-				throw new Error(replyErrorSubreddit,)
+			try {
+				try {
+					await send()
+				} catch (error) {
+					if (!isRedditRefusal(error,)) { throw error }
+					log.warn(`ModTeam reply to ${data.fullname} refused; retrying:`, await describeRedditError(error,),)
+					await delay(officialReplyRetryDelayMs,)
+					await send()
+				}
+			} catch (error) {
+				const detail = await describeRedditError(error,)
+				log.error(`ModTeam reply to ${data.fullname} failed:`, detail, error,)
+				throw new Error(`${replyErrorSubreddit} (${detail})`,)
 			}
 		}
 
@@ -459,14 +469,21 @@ export async function submitRemoval (
 				: Promise.resolve(),
 			notifyByModmail ? sendModmailMessage() : Promise.resolve(),
 		],)
-		const errs = results.filter((r,) => r.status === 'rejected')
-		if (errs.length) {
-			return {
-				ok: false,
-				error: `error${errs.length > 1 ? 's' : ''}: ${
-					errs.map((r,) => (r.reason instanceof Error ? r.reason.message : String(r.reason,))).join('; ',)
-				}`,
+		const errors = results
+			.filter((r,) => r.status === 'rejected')
+			.map((r,) => (r.reason instanceof Error ? r.reason.message : String(r.reason,)))
+		// Lock the thread only after the reply is sent: Reddit can refuse the ModTeam reply on
+		// a thread it already sees as locked. Locks even when the reply failed, as asked.
+		if (actionLockThread) {
+			try {
+				await lock(data.fullname,)
+			} catch (err) {
+				log.error(`error locking ${data.fullname}:`, err,)
+				errors.push(lockPostError,)
 			}
+		}
+		if (errors.length) {
+			return {ok: false, error: `error${errors.length > 1 ? 's' : ''}: ${errors.join('; ',)}`,}
 		}
 		try {
 			await runExtras()
