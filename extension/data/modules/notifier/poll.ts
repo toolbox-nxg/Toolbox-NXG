@@ -33,6 +33,9 @@ declare global {
 
 const log = createLogger('Notifier',)
 
+/** How long a forced counter refresh waits for further requests before re-fetching. */
+export const FORCED_REFRESH_DEBOUNCE_MS = 1000
+
 /**
  * Coerces an unknown stored value to Record<string, number> for modmail category counts.
  * Returns an empty object if the value is null, not an object, or an array.
@@ -157,6 +160,12 @@ export interface NotifierHandlers {
 	/** Checks for new modqueue/modmail items and updates counters; throttled by the check interval. */
 	getmessages: () => Promise<void>
 	/**
+	 * Re-fetches only the unread modmail count, bypassing the check-interval
+	 * throttle, and broadcasts it to every tab. Used on modmail pages, where
+	 * reading a conversation changes the count long before the next poll.
+	 */
+	refreshModmail: () => Promise<void>
+	/**
 	 * Handles a `TB_UPDATE_COUNTERS` event dispatched from the background script.
 	 * If the event has no detail, forces a fresh API fetch; otherwise syncs counters from the payload.
 	 */
@@ -211,6 +220,23 @@ export function createNotifierHandlers (
 				},
 			} satisfies TbGlobalMessage,
 		)
+	}
+
+	const fetchModmailCount = async () => {
+		const data = await getModmailUnreadCount()
+		const modmailFreshCount = calculateModmailCount(data,)
+		await module.set('modmailCount', modmailFreshCount,)
+		await module.set('modmailCategoryCount', data,)
+		updateCounters({modmailCount: modmailFreshCount, modmailCategoryCount: data,},)
+	}
+
+	const refreshModmail = async () => {
+		try {
+			await fetchModmailCount()
+			await updateAllTabs()
+		} catch (error: unknown) {
+			log.error(error,)
+		}
 	}
 
 	const getmessages = async () => {
@@ -399,22 +425,24 @@ export function createNotifierHandlers (
 			},)
 		}
 
-		getModmailUnreadCount().then(async (data,) => {
-			const modmailFreshCount = calculateModmailCount(data,)
-			await module.set('modmailCount', modmailFreshCount,)
-			await module.set('modmailCategoryCount', data,)
-			updateCounters({modmailCount: modmailFreshCount, modmailCategoryCount: data,},)
-		},).catch((error: unknown,) => {
+		fetchModmailCount().catch((error: unknown,) => {
 			log.error(error,)
 		},).finally(finishCounterUpdate,)
 	}
 
+	let forcedRefreshTimer: ReturnType<typeof setTimeout> | undefined
 	const handleCounterUpdate = (event: CustomEvent,) => {
 		if (!event.detail) {
-			// requestCounterRefresh() fired with no detail - force a live re-fetch
-			module.set('lastChecked', 0,)
-				.then(() => getmessages())
-				.catch((error: unknown,) => log.error(error,))
+			// requestCounterRefresh() fired with no detail - force a live re-fetch.
+			// Debounced: a mass action fires one request per item, and the short
+			// delay also gives Reddit's queue listings time to drop actioned items.
+			clearTimeout(forcedRefreshTimer,)
+			forcedRefreshTimer = setTimeout(() => {
+				forcedRefreshTimer = undefined
+				module.set('lastChecked', 0,)
+					.then(() => getmessages())
+					.catch((error: unknown,) => log.error(error,))
+			}, FORCED_REFRESH_DEBOUNCE_MS,)
 			return
 		}
 		log.debug('updating counters from background',)
@@ -430,5 +458,5 @@ export function createNotifierHandlers (
 		updateCounters({modqueueCount, unmoderatedCount, modmailCount, modmailCategoryCount,},)
 	}
 
-	return {getmessages, handleCounterUpdate,}
+	return {getmessages, refreshModmail, handleCounterUpdate,}
 }

@@ -1,5 +1,6 @@
 /** API functions for moderation actions on Reddit posts and comments (things). */
 
+import {requestCounterRefresh,} from '../../modules/notifier/store'
 import {createDeferredProcessQueue,} from '../../util/data/async'
 import {assertActionAllowed,} from '../../util/infra/captureGuard'
 import {parseRedditApiResponse, postRedditApiVoid,} from '../parsers/redditMutation'
@@ -210,13 +211,24 @@ const makeThingAction = (endpoint: string, guardName: string,) => (id: string,):
 
 // removeThing is not built with makeThingAction because it requires a dynamic `spam` parameter.
 
+// Approving or removing takes the item out of the modqueue/unmoderated queues, so
+// both ask the notifier to re-poll the modbar counters; otherwise they keep the
+// pre-action count until the next check interval. The notifier debounces these
+// requests, so a mass action triggers a single re-fetch.
+
+const approveThingAction = makeThingAction('/api/approve', 'approveThing',)
+
 /** Approves a post or comment. */
-export const approveThing = makeThingAction('/api/approve', 'approveThing',)
+export const approveThing = async (id: string,) => {
+	await approveThingAction(id,)
+	requestCounterRefresh()
+}
 
 /** Removes a post or comment. */
 export const removeThing = async (id: string, spam = false,) => {
 	assertActionAllowed('removeThing', {fullname: id,},)
 	await postRedditApiVoid('/api/remove', {id, spam: String(spam,),},)
+	requestCounterRefresh()
 }
 
 /** Ignores reports on a post or comment. */

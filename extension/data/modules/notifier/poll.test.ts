@@ -23,7 +23,7 @@ vi.mock('../../util/reddit/events', () => ({events: {TB_UPDATE_COUNTERS: 'TB_UPD
 vi.mock('../../util/ui/notifications', () => ({notification,}),)
 vi.mock('./store', () => ({updateCounters,}),)
 
-import {createNotifierHandlers,} from './poll'
+import {createNotifierHandlers, FORCED_REFRESH_DEBOUNCE_MS,} from './poll'
 
 const NOW = 1_000_000
 const INTERVAL = 60_000
@@ -125,11 +125,59 @@ describe('notifier poll throttle', () => {
 
 		// A no-detail counter update is the manual refresh signal: it zeroes
 		// lastChecked and re-polls regardless of the throttle window.
-		handleCounterUpdate({detail: null,} as CustomEvent,)
+		vi.useFakeTimers()
+		try {
+			handleCounterUpdate({detail: null,} as CustomEvent,)
+			await vi.advanceTimersByTimeAsync(FORCED_REFRESH_DEBOUNCE_MS,)
+		} finally {
+			vi.useRealTimers()
+		}
 		await flush()
 
 		expect(module.set,).toHaveBeenCalledWith('lastChecked', 0,)
 		expect(getModerationQueueListing,).toHaveBeenCalledTimes(1,)
+	})
+
+	it('collapses a burst of manual refreshes (e.g. a mass action) into one fetch', async () => {
+		const module = makeModule({lastChecked: NOW - 1000,},)
+		const {handleCounterUpdate,} = createNotifierHandlers(makeOptions(), module,)
+
+		vi.useFakeTimers()
+		try {
+			for (let i = 0; i < 25; i++) {
+				handleCounterUpdate({detail: null,} as CustomEvent,)
+				await vi.advanceTimersByTimeAsync(FORCED_REFRESH_DEBOUNCE_MS / 4,)
+			}
+			expect(getModerationQueueListing,).not.toHaveBeenCalled()
+			await vi.advanceTimersByTimeAsync(FORCED_REFRESH_DEBOUNCE_MS,)
+		} finally {
+			vi.useRealTimers()
+		}
+		await flush()
+
+		expect(getModerationQueueListing,).toHaveBeenCalledTimes(1,)
+	})
+})
+
+describe('notifier modmail refresh', () => {
+	it('re-fetches only the modmail count within the interval and broadcasts it', async () => {
+		const module = makeModule({lastChecked: NOW - 1000, modmailCount: 3, modmailCategoryCount: {new: 3,},},)
+		getModmailUnreadCount.mockResolvedValue({new: 0, inprogress: 0,},)
+		const {refreshModmail,} = createNotifierHandlers(makeOptions(), module,)
+
+		await refreshModmail()
+
+		expect(getModerationQueueListing,).not.toHaveBeenCalled()
+		expect(getModmailUnreadCount,).toHaveBeenCalledTimes(1,)
+		expect(module.set,).not.toHaveBeenCalledWith('lastChecked', expect.anything(),)
+		expect(module.store.get('modmailCount',),).toBe(0,)
+		expect(updateCounters,).toHaveBeenCalledWith({
+			modmailCount: 0,
+			modmailCategoryCount: {new: 0, inprogress: 0,},
+		},)
+		expect(sendMessage,).toHaveBeenCalledWith(expect.objectContaining({
+			payload: expect.objectContaining({modmailCount: 0,},),
+		},),)
 	})
 })
 

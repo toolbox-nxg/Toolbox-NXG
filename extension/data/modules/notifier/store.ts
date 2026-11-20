@@ -56,5 +56,6 @@ export function subscribeCounters (listener: CounterListener,): () => void {
 
 /** Asks the notifier to re-fetch queue/modmail counts immediately. */
 export function requestCounterRefresh (): void {
+	if (typeof window === 'undefined') { return }
 	window.dispatchEvent(new CustomEvent('TB_UPDATE_COUNTERS',),)
 }
