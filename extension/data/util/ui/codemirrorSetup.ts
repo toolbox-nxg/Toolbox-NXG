@@ -173,6 +173,10 @@ export interface EditorHandle {
 	getValue(): string
 	setValue(text: string,): void
 	setTheme(name: SyntaxTheme,): void
+	/** Whether the node is part of the editor (text, gutters, or its search panel). */
+	contains(node: Node | null,): boolean
+	/** Focuses the editor and opens its search panel, which searches the whole document. */
+	openSearch(): void
 	destroy(): void
 }
 
@@ -291,6 +295,13 @@ export function createEditor (options: CreateEditorOptions,): EditorHandle {
 		},
 		setTheme (name: SyntaxTheme,) {
 			view.dispatch({effects: themeCompartment.reconfigure(getTheme(name,),),},)
+		},
+		contains (node: Node | null,) {
+			return node !== null && view.dom.contains(node,)
+		},
+		openSearch () {
+			view.focus()
+			openSearchPanel(view,)
 		},
 		destroy () {
 			view.destroy()

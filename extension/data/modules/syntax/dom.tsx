@@ -121,6 +121,28 @@ export function createStylesheetBundle (s: SyntaxSettings,): SyntaxBundle | null
 }
 
 /**
+ * Sends Ctrl-F / Cmd-F anywhere on the page to the editor's search panel.
+ * CodeMirror only puts the lines near the visible area into the DOM, so the
+ * browser's find bar misses everything further down a long page (e.g. a
+ * 900-line AutoModerator config). Presses inside the editor are left alone;
+ * its own keymap already opens the panel there.
+ * @returns A function that removes the listener.
+ */
+export function redirectPageFindToEditor (
+	editor: Pick<EditorDetail['editor'], 'contains' | 'openSearch'>,
+): () => void {
+	const onKeyDown = (event: KeyboardEvent,) => {
+		if (event.key.toLowerCase() !== 'f' || event.altKey || event.shiftKey) { return }
+		if (!(event.ctrlKey || event.metaKey)) { return }
+		if (editor.contains(event.target as Node | null,)) { return }
+		event.preventDefault()
+		editor.openSearch()
+	}
+	document.addEventListener('keydown', onKeyDown, true,)
+	return () => document.removeEventListener('keydown', onKeyDown, true,)
+}
+
+/**
  * Mounts a CodeMirror editor on a wiki edit/create page when the page matches a configured language mapping.
  * @returns A bundle with a destroy callback, or null if the current page is not a recognized wiki editor.
  */
@@ -166,6 +188,7 @@ export function createWikiBundle (s: SyntaxSettings,): SyntaxBundle | null {
 		lineWrapping: s.enableWordWrap,
 	},)
 	document.querySelector('.cm-editor',)?.prepend(createKeyboardShortcutsHelper(),)
+	const stopFindRedirect = redirectPageFindToEditor(editor,)
 
 	const detail: EditorDetail = {editor,}
 
@@ -200,6 +223,7 @@ export function createWikiBundle (s: SyntaxSettings,): SyntaxBundle | null {
 
 	return {
 		destroy: () => {
+			stopFindRedirect()
 			editor.destroy()
 			unrenderTheme()
 			unprovideTheme()
