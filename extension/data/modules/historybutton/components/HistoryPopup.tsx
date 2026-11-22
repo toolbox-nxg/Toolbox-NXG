@@ -1,5 +1,5 @@
 /** Draggable popup that displays a user's submission and comment history broken down by domain, subreddit, and linked account. */
-import {useEffect, useMemo, useState,} from 'react'
+import {useState,} from 'react'
 import {Provider,} from 'react-redux'
 
 import {historyButton,} from '../../../framework/moduleIds'
@@ -8,13 +8,15 @@ import {Window,} from '../../../shared/window/Window'
 import store from '../../../store/index'
 import {niceDateDiff,} from '../../../util/data/time'
 import {link,} from '../../../util/reddit/pageContext'
-import {useFetched, useSetting,} from '../../../util/ui/hooks'
+import {useSetting,} from '../../../util/ui/hooks'
 import {classes, mountPopup,} from '../../../util/ui/reactMount'
 import {getCommentHistoryData, getSubmissionHistoryData, getUserInfo,} from '../moduleapi'
+import type {CommentHistoryData, SubmissionHistoryData,} from '../schema'
 
 import {AccountTable,} from './AccountTable'
 import css from './historybutton.module.css'
 import {sortByCountWithPinned,} from './HistoryPopup.helpers'
+import {type ProgressiveLoad, useProgressiveLoad,} from './useProgressiveLoad'
 
 /** Props for the HistoryPopup component. */
 interface HistoryPopupProps {
@@ -50,6 +52,34 @@ const formatCount = (value: number,) => value.toLocaleString()
 const asPercentage = (ratio: number,) => `${Math.round(ratio * 100,)}%`
 
 /**
+ * Shows whether a history listing is still loading or stopped early. Renders nothing once complete.
+ * @param load The listing's load state.
+ * @param noun What is loading, for the messages shown before the first page arrives.
+ */
+function LoadProgress ({load, noun,}: {load: ProgressiveLoad<unknown>; noun: string},) {
+	if (load.done) { return null }
+	if (load.failed) {
+		return load.data
+			? (
+				<span className={css.incomplete} role="status">
+					{' '}(incomplete: loading stopped after an error, so percentages are hidden)
+				</span>
+			)
+			: <span className={css.loadError}>, {noun} failed to load</span>
+	}
+	return (
+		<span
+			className={css.loading}
+			role="status"
+			title="Percentages and highlights appear once the full history has loaded."
+		>
+			<span className={css.spinner} aria-hidden="true" />
+			{load.data ? 'loading...' : `loading ${noun}...`}
+		</span>
+	)
+}
+
+/**
  * Renders a draggable window with tables showing domain and subreddit breakdown for the user's submission
  * and (optionally) comment history.
  */
@@ -60,39 +90,41 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 	// Off by default: moving a row out of count order changes a layout moderators have long relied on.
 	const pinnedSubreddit = useSetting(historyButton, 'pinCurrentSubreddit', false,) ? currentSubreddit : null
 
-	// Memoize the fetch promises: invoking these in the render body created a new
-	// promise (and fired the paginated API requests, ~10 of them) on every
-	// re-render, e.g. when toggling the comment report. useFetched only ever
-	// subscribes to the first render's promise, so the rest were wasted requests
-	// with unhandled rejections.
-	const userInfo = useFetched(useMemo(() => getUserInfo(user,), [user,],),)
-	const submissionData = useFetched(useMemo(() => getSubmissionHistoryData(user,), [user,],),)
-	const commentPromise = useMemo(() => getCommentHistoryData(user, commentCount,), [user, commentCount,],)
-	const commentData = useFetched(commentPromise,)
-
-	// Comment history (up to commentCount comments over several requests) arrives well after the
-	// rest, and its tables appear without notice, so the popup shows a loading line until it does.
-	// useFetched never resolves on failure, so track that separately rather than spin forever.
-	const [commentsFailed, setCommentsFailed,] = useState(false,)
-	useEffect(() => {
-		let live = true
-		commentPromise.catch(() => {
-			if (live) { setCommentsFailed(true,) }
-		},)
-		return () => {
-			live = false
-		}
-	}, [commentPromise,],)
+	// Each listing takes up to ~10 sequential requests, so the tables render from the first page
+	// and fill in as the rest arrive. Anything computed against the total (percentages, ratio
+	// highlights, removed/OP shares) waits for the listing to finish: a partial total would make
+	// a share look bigger or smaller than it is, especially if a later page fails.
+	const userInfo = useProgressiveLoad(() => getUserInfo(user,), [user,],)
+	const submissionLoad = useProgressiveLoad<SubmissionHistoryData>(
+		(report,) => getSubmissionHistoryData(user, report,),
+		[user,],
+	)
+	const commentLoad = useProgressiveLoad<CommentHistoryData>(
+		(report,) => getCommentHistoryData(user, commentCount, report,),
+		[user, commentCount,],
+	)
+	const submissionData = submissionLoad.data
+	const commentData = commentLoad.data
+	const submissionsComplete = submissionLoad.done
+	const commentsComplete = commentLoad.done
 
 	const [commentReportShown, setCommentReportShown,] = useState(alwaysComments,)
 
-	if (!userInfo || !submissionData) {
+	if (!submissionData) {
 		return (
 			<Window title={`u/${user}`} draggable initialPosition={initialPosition} onClose={onClose}>
-				<div className={css.windowContent}>Loading...</div>
+				<div className={css.windowContent}>
+					{submissionLoad.failed
+						? `Couldn't load u/${user}'s history. The account may be suspended or shadowbanned.`
+						: 'Loading...'}
+				</div>
 			</Window>
 		)
 	}
+
+	/** Ratio highlight for a submission table row, withheld until every submission has loaded. */
+	const submissionRatioClass = (ratio: number, count: number,) =>
+		submissionsComplete ? ratioClassName(ratio, count,) : ''
 
 	const hasSecondRow = (commentReportShown && commentData != null)
 		|| Object.keys(submissionData.textLinkDomains,).length > 0
@@ -112,8 +144,13 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 			<div className={css.windowContent}>
 				<div className={css.headerRow}>
 					<span>
-						<a href={link(`/user/${user}`,)} target="_blank" rel="noreferrer">{user}</a>{' '}
-						<span>({formatCount(userInfo.submissionKarma,)} | {formatCount(userInfo.commentKarma,)})</span>
+						<a href={link(`/user/${user}`,)} target="_blank" rel="noreferrer">{user}</a> {userInfo.data && (
+							<span>
+								({formatCount(userInfo.data.submissionKarma,)} | {formatCount(
+									userInfo.data.commentKarma,
+								)})
+							</span>
+						)}
 					</span>
 					{!commentReportShown && (
 						<GeneralButton onClick={() => setCommentReportShown(true,)}>
@@ -121,27 +158,22 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 						</GeneralButton>
 					)}
 				</div>
-				<span>redditor for {niceDateDiff(userInfo.createdAt,)}</span>
+				{userInfo.data && <span>redditor for {niceDateDiff(userInfo.data.createdAt,)}</span>}
+				{userInfo.failed && <span className={css.loadError}>account details failed to load</span>}
 				<p className={css.disclaimer}>
 					<strong>Disclaimer:</strong> The information shown below is an <i>indication</i>{' '}
 					not a complete picture, it lacks the context you would get from having a look at a person{'\''}s
 					profile.
 				</p>
-				<b>Available history:</b> {submissionData.total} submissions
-				{commentReportShown && commentData && (
-					<span>, {commentData.total} comments</span>
+				<b>Available history:</b> {formatCount(submissionData.total,)} submissions
+				<LoadProgress load={submissionLoad} noun="submission history" />
+				{commentReportShown && (
+					<>
+						{commentData && <span>, {formatCount(commentData.total,)} comments</span>}
+						<LoadProgress load={commentLoad} noun="comment history" />
+					</>
 				)}
-				{commentReportShown && !commentData && (
-					commentsFailed
-						? <span className={css.loadError}>, comment history failed to load</span>
-						: (
-							<span className={css.loading} role="status">
-								<span className={css.spinner} aria-hidden="true" />
-								loading comment history...
-							</span>
-						)
-				)}
-				{submissionData.total > 0 && (
+				{submissionsComplete && submissionData.total > 0 && (
 					<div className={css.opStat}>
 						<b>Removed:</b>{' '}
 						<span
@@ -156,7 +188,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 						</span>
 					</div>
 				)}
-				{commentReportShown && commentData && commentData.total > 0 && (
+				{commentReportShown && commentsComplete && commentData && commentData.total > 0 && (
 					<div className={css.opStat}>
 						<b>Commented as OP:</b> {commentData.opCount} of {commentData.total} comments (
 						{asPercentage(commentData.opCount / commentData.total,)})
@@ -180,7 +212,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 							<tr>
 								<th>domain submitted from</th>
 								<th>count</th>
-								<th>%</th>
+								{submissionsComplete && <th>%</th>}
 							</tr>
 						</thead>
 						<tbody>
@@ -188,7 +220,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 								.sort(([_, a,], [__, b,],) => b.count - a.count)
 								.map(([domain, {count,},],) => {
 									const ratio = count / submissionData.total
-									const className = ratioClassName(ratio, count,)
+									const className = submissionRatioClass(ratio, count,)
 
 									const domainSearchQuery = baseSearchParams(includeNsfwSearches,)
 									let domainSearchURL
@@ -217,7 +249,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 												</a>
 											</td>
 											<td>{count}</td>
-											<td>{asPercentage(ratio,)}</td>
+											{submissionsComplete && <td>{asPercentage(ratio,)}</td>}
 										</tr>
 									)
 								},)}
@@ -230,7 +262,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 							<tr>
 								<th>subreddit submitted to</th>
 								<th>count</th>
-								<th>%</th>
+								{submissionsComplete && <th>%</th>}
 								<th>karma</th>
 								<th title="posts removed by moderators, AutoModerator, or Reddit">removed</th>
 							</tr>
@@ -252,7 +284,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 										<tr
 											key={subreddit}
 											className={classes(
-												ratioClassName(ratio, count,),
+												submissionRatioClass(ratio, count,),
 												subreddit === currentSubreddit && css.currentSubreddit,
 												subreddit === pinnedSubreddit && css.pinnedSubreddit,
 											)}
@@ -268,7 +300,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 												</a>
 											</td>
 											<td>{count}</td>
-											<td>{asPercentage(ratio,)}</td>
+											{submissionsComplete && <td>{asPercentage(ratio,)}</td>}
 											<td>{formatCount(karma,)}</td>
 											<td>{removed || ''}</td>
 										</tr>
@@ -285,7 +317,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 							<AccountTable
 								heading="account behind submitted links"
 								accounts={submissionData.accounts}
-								total={submissionData.total}
+								{...(submissionsComplete ? {total: submissionData.total,} : {})}
 								ratioClassName={ratioClassName}
 								asPercentage={asPercentage}
 							/>
@@ -315,7 +347,7 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 									<tr>
 										<th>subreddit commented in</th>
 										<th>count</th>
-										<th>%</th>
+										{commentsComplete && <th>%</th>}
 									</tr>
 								</thead>
 								<tbody>
@@ -330,14 +362,14 @@ export function HistoryPopup ({user, subreddit: currentSubreddit, initialPositio
 												<tr
 													key={subreddit}
 													className={classes(
-														ratioClassName(ratio, count,),
+														commentsComplete && ratioClassName(ratio, count,),
 														subreddit === currentSubreddit && css.currentSubreddit,
 														subreddit === pinnedSubreddit && css.pinnedSubreddit,
 													)}
 												>
 													<td>{subreddit}</td>
 													<td>{count}</td>
-													<td>{asPercentage(ratio,)}</td>
+													{commentsComplete && <td>{asPercentage(ratio,)}</td>}
 												</tr>
 											)
 										},)}

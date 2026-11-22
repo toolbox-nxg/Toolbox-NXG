@@ -68,12 +68,18 @@ export function pageFromListing<T,> (envelope: RestListingEnvelope<T>,): Page<T>
  * @param options.maxCount Stop after accumulating at least this many items.
  * @param options.maxRetries Maximum total attempts per page when a 504 Gateway
  *   Timeout is encountered. Defaults to 1 (first failure throws immediately).
+ * @param options.onPage Called with each non-empty page's items as soon as that page
+ *   arrives, before the next page is requested, so callers can show progress.
  */
 export async function fetchAllListingPages<T,> (
 	fetchPage: (after: string | undefined,) => Promise<{data: {children: T[]; after: string | null | undefined}}>,
-	options?: {maxCount?: number | undefined; maxRetries?: number | undefined},
+	options?: {
+		maxCount?: number | undefined
+		maxRetries?: number | undefined
+		onPage?: ((items: T[],) => void) | undefined
+	},
 ): Promise<T[]> {
-	const {maxCount, maxRetries = 1,} = options ?? {}
+	const {maxCount, maxRetries = 1, onPage,} = options ?? {}
 	const results: T[] = []
 	let after: string | undefined
 	let tries = 1
@@ -95,6 +101,7 @@ export async function fetchAllListingPages<T,> (
 		}
 		if (children.length) {
 			results.push(...children,)
+			onPage?.(children,)
 			if (maxCount != null && results.length >= maxCount) { break }
 		}
 		if (!nextAfter) { break }

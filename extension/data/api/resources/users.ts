@@ -44,11 +44,21 @@ interface UserListingPage {
  */
 export const aboutUser = (user: string,): Promise<UserAbout> => apiOauthGetJSON<UserAbout>(`/user/${user}/about.json`,)
 
-/** Fetches paginated Reddit listing pages for `user`, stopping early once `maxCount` items are collected. */
+// Long user listings hit Reddit's occasional 504s often enough that one failed page shouldn't sink the whole history.
+const userListingMaxRetries = 3
+
+/**
+ * Fetches paginated Reddit listing pages for `user`, stopping early once `maxCount` items are collected.
+ * @param user Username whose listing is fetched.
+ * @param listing Which listing to fetch.
+ * @param maxCount Stop once at least this many items are collected; omit to fetch every page.
+ * @param onPage Called with each page's items as it arrives.
+ */
 async function fetchUserListing (
 	user: string,
 	listing: 'submitted' | 'comments',
 	maxCount?: number,
+	onPage?: (items: unknown[],) => void,
 ): Promise<unknown[]> {
 	try {
 		return await fetchAllListingPages<unknown>(
@@ -60,7 +70,7 @@ async function fetchUserListing (
 					limit: '100',
 					raw_json: '1',
 				},),
-			{maxCount,},
+			{maxCount, maxRetries: userListingMaxRetries, onPage,},
 		)
 	} catch (error) {
 		throw new Error('unable to load userdata; shadowbanned?', {cause: error,},)
@@ -69,16 +79,25 @@ async function fetchUserListing (
 
 /**
  * Fetches all pages of a user's submission history.
+ * @param user Username whose submissions are fetched.
+ * @param onPage Called with each page's items as it arrives.
  * @returns Raw Reddit listing children across all pages
  */
-export const getUserSubmissions = (user: string,): Promise<unknown[]> => fetchUserListing(user, 'submitted',)
+export const getUserSubmissions = (user: string, onPage?: (items: unknown[],) => void,): Promise<unknown[]> =>
+	fetchUserListing(user, 'submitted', undefined, onPage,)
 
 /**
  * Fetches a user's comment history up to `maxCount` items.
+ * @param user Username whose comments are fetched.
+ * @param maxCount Stop once at least this many comments are collected; omit to fetch every page.
+ * @param onPage Called with each page's items as it arrives.
  * @returns Raw Reddit listing children
  */
-export const getUserComments = (user: string, maxCount?: number,): Promise<unknown[]> =>
-	fetchUserListing(user, 'comments', maxCount,)
+export const getUserComments = (
+	user: string,
+	maxCount?: number,
+	onPage?: (items: unknown[],) => void,
+): Promise<unknown[]> => fetchUserListing(user, 'comments', maxCount, onPage,)
 
 /**
  * Fetches one page of a user listing (submitted, comments, saved, overview, ...) as a

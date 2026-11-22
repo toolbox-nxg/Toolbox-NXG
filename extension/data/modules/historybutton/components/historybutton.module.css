@@ -38,6 +38,11 @@
 	color: var(--toolbox-text-secondary);
 }
 
+/* Partial data after a failed page: the counts stand, but the reader must not take them as complete. */
+.incomplete {
+	color: var(--toolbox-error-color);
+}
+
 .loadError {
 	color: var(--toolbox-text-secondary);
 	font-style: italic;

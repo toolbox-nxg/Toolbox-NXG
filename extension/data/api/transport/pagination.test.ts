@@ -20,6 +20,18 @@ describe('fetchAllListingPages', () => {
 		expect(fetchPage,).toHaveBeenNthCalledWith(2, 'cursor1',)
 	})
 
+	it('reports each non-empty page to onPage as it arrives', async () => {
+		const fetchPage = vi.fn()
+			.mockResolvedValueOnce(page([{id: 'a',}, {id: 'b',},], 'cursor1',),)
+			.mockResolvedValueOnce(page([], 'cursor2',),)
+			.mockResolvedValueOnce(page([{id: 'c',},],),)
+		const onPage = vi.fn()
+
+		await fetchAllListingPages(fetchPage, {onPage,},)
+
+		expect(onPage.mock.calls,).toEqual([[[{id: 'a',}, {id: 'b',},],], [[{id: 'c',},],],],)
+	})
+
 	it('returns an empty array when the first page has no children', async () => {
 		const fetchPage = vi.fn().mockResolvedValue(page([],),)
 

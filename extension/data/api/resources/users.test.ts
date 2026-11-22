@@ -41,6 +41,17 @@ describe('users API', () => {
 		expect(error.cause,).toBe(original,)
 	})
 
+	it('retries a timed-out listing page before giving up', async () => {
+		const timeout = {response: {status: 504,},}
+		apiOauthGetJSON
+			.mockRejectedValueOnce(timeout,)
+			.mockRejectedValueOnce(timeout,)
+			.mockResolvedValueOnce({data: {children: [{id: 'a',},], after: null,},},)
+
+		await expect(getUserSubmissions('alice',),).resolves.toEqual([{id: 'a',},],)
+		expect(apiOauthGetJSON,).toHaveBeenCalledTimes(3,)
+	})
+
 	it('fetches comments until maxCount is reached', async () => {
 		apiOauthGetJSON
 			.mockResolvedValueOnce({data: {children: [{id: 'a',}, {id: 'b',},], after: 'after_a',},},)

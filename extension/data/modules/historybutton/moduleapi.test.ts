@@ -32,6 +32,24 @@ function selfPost (selftext: string,) {
 	return {kind: 't3', data: {subreddit: 'music', score: 1, domain: 'self.music', is_self: true, selftext,},}
 }
 
+/** Makes the mocked submission fetch serve `pages` one at a time, as the real paginated fetch does. */
+function serveSubmissions (...pages: unknown[][]) {
+	getUserSubmissions.mockImplementation(async (_user: string, onPage?: (items: unknown[],) => void,) => {
+		for (const page of pages) { onPage?.(page,) }
+		return pages.flat()
+	},)
+}
+
+/** Makes the mocked comment fetch serve `pages` one at a time. */
+function serveComments (...pages: unknown[][]) {
+	getUserComments.mockImplementation(
+		async (_user: string, _max: number, onPage?: (items: unknown[],) => void,) => {
+			for (const page of pages) { onPage?.(page,) }
+			return pages.flat()
+		},
+	)
+}
+
 beforeEach(() => {
 	getUserSubmissions.mockReset()
 	getUserComments.mockReset()
@@ -39,7 +57,7 @@ beforeEach(() => {
 
 describe('getSubmissionHistoryData', () => {
 	it('groups oEmbed channels with direct channel links and counts them per account', async () => {
-		getUserSubmissions.mockResolvedValue([
+		serveSubmissions([
 			youtubePost('Pixies - Topic', 'https://www.youtube.com/channel/UCRt5ckI8kNVMFr-jyj1IIVg',),
 			youtubePost('Pixies - Topic', 'https://www.youtube.com/channel/UCRt5ckI8kNVMFr-jyj1IIVg',),
 			youtubePost('KornVEVO', 'https://www.youtube.com/@KornVEVO',),
@@ -61,7 +79,7 @@ describe('getSubmissionHistoryData', () => {
 	})
 
 	it('counts accounts linked in selfpost bodies separately from submitted links', async () => {
-		getUserSubmissions.mockResolvedValue([
+		serveSubmissions([
 			selfPost('Check out [my channel](https://www.youtube.com/@spammer) and https://x.com/spammer.',),
 			selfPost('Again: https://www.youtube.com/@Spammer',),
 		],)
@@ -83,7 +101,7 @@ describe('removed submissions', () => {
 			kind: 't3',
 			data: {subreddit, score: 1, domain: 'example.com', is_self: false, url: '', removed_by_category: category,},
 		})
-		getUserSubmissions.mockResolvedValue([
+		serveSubmissions([
 			post('a', 'moderator',),
 			post('a', 'automod_filtered',),
 			post('a', null,),
@@ -102,7 +120,7 @@ describe('removed submissions', () => {
 
 describe('getCommentHistoryData', () => {
 	it('counts comments made as OP and on deleted posts', async () => {
-		getUserComments.mockResolvedValue([
+		serveComments([
 			{kind: 't1', data: {subreddit: 'a', body: 'x', link_author: 'Alice',},},
 			{kind: 't1', data: {subreddit: 'a', body: 'x', link_author: 'alice',},},
 			{kind: 't1', data: {subreddit: 'a', body: 'x', link_author: '[deleted]',},},
@@ -117,7 +135,7 @@ describe('getCommentHistoryData', () => {
 	})
 
 	it('counts accounts linked in comment bodies', async () => {
-		getUserComments.mockResolvedValue([
+		serveComments([
 			{kind: 't1', data: {subreddit: 'a', body: 'sub to https://www.youtube.com/@spammer!',},},
 			{kind: 't1', data: {subreddit: 'b', body: 'no links here',},},
 			{
@@ -135,5 +153,46 @@ describe('getCommentHistoryData', () => {
 				['Substack', 'spammer', 1,],
 			],
 		)
+	})
+})
+
+describe('progress reports', () => {
+	it('reports a snapshot of the submission totals after each page', async () => {
+		serveSubmissions(
+			[linkPost('https://example.com/a', 'example.com',),],
+			[linkPost('https://example.com/b', 'example.com',), linkPost('https://x.com/someone', 'x.com',),],
+		)
+		const reports: {total: number; example: number | undefined}[] = []
+
+		const data = await getSubmissionHistoryData('alice', (progress,) => {
+			reports.push({total: progress.total, example: progress.domains['example.com']?.count,},)
+		},)
+
+		expect(reports,).toEqual([{total: 1, example: 1,}, {total: 3, example: 2,},],)
+		expect(data.total,).toBe(3,)
+	})
+
+	it('reports snapshots that later pages do not change', async () => {
+		serveComments(
+			[{kind: 't1', data: {subreddit: 'a', body: 'x',},},],
+			[{kind: 't1', data: {subreddit: 'a', body: 'x',},},],
+		)
+		const reports: {total: number; subreddits: Record<string, number>}[] = []
+
+		await getCommentHistoryData('alice', 100, (progress,) => reports.push(progress,),)
+
+		expect(reports.map((r,) => [r.total, r.subreddits['a'],]),).toEqual([[1, 1,], [2, 2,],],)
+	})
+
+	it('keeps the reports made before a failed page', async () => {
+		getUserSubmissions.mockImplementation(async (_user: string, onPage: (items: unknown[],) => void,) => {
+			onPage([linkPost('https://example.com/a', 'example.com',),],)
+			throw new Error('unable to load userdata; shadowbanned?',)
+		},)
+		const reports: number[] = []
+
+		await expect(getSubmissionHistoryData('alice', (progress,) => reports.push(progress.total,),),).rejects
+			.toThrow()
+		expect(reports,).toEqual([1,],)
 	})
 })
