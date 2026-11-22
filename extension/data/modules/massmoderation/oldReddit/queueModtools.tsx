@@ -60,7 +60,14 @@ import {createExpandoControls,} from './expandos'
 import {reportsExpandedClass,} from './expandReports'
 import {createSidebarSortHandlers,} from './queueSidebarSorting'
 import {appendNewItems, groupBySubreddit, sortThings, ungroupBySubreddit,} from './queueSorting'
-import {handledElsewhereClass, thingMatches,} from './selectFilter'
+import {
+	handledElsewhereClass,
+	isIgnoreReportsAction,
+	reportsIgnoredClass,
+	type Resolution,
+	resolutions,
+	thingMatches,
+} from './selectFilter'
 
 const log = createLogger(massModeration,)
 
@@ -131,6 +138,12 @@ function itemShownAt (thing: Element,): number {
 	return Number.isFinite(inserted,) && inserted > 0 ? inserted : performance.timeOrigin / 1000
 }
 
+/** Records how a queue item was resolved: colors it and replaces any earlier resolution. */
+function markResolution (thing: Element, resolution: Resolution,): void {
+	thing.classList.remove('flaired', ...resolutions,)
+	thing.classList.add(resolution,)
+}
+
 /**
  * Applies the visual treatment for a queue item that was actioned according to the mod log: marks it
  * processed (and handled elsewhere, which fades it), unchecks it, adds the approval/removal color class, and relabels the matching big-mod
@@ -145,8 +158,7 @@ function applyModlogActionToThing (thing: Element, family: ActionFamily, spam: b
 	thing.classList.add('toolbox-modlog-actioned', handledElsewhereClass,)
 	const cb = getThingCheckbox(thing,)
 	if (cb) { cb.checked = false }
-	thing.classList.remove('flaired', 'spammed', 'removed', 'approved',)
-	thing.classList.add(family === 'approval' ? 'approved' : spam ? 'spammed' : 'removed',)
+	markResolution(thing, family === 'approval' ? 'approved' : spam ? 'spammed' : 'removed',)
 	const bigMod = getThingBigModButtons(thing,)
 	if (bigMod) {
 		const verb = family === 'approval' ? 'Approved' : spam ? 'Spammed' : 'Removed'
@@ -399,6 +411,17 @@ export function createModtoolsHandlers (
 	}
 
 	/**
+	 * Re-tests items whose state just changed against the standing filter. Only those items: re-testing
+	 * the rest could drop items that merely aged past an age criterion.
+	 */
+	function refreshActiveFilter (changed: Element[],): void {
+		if (activeFilter === null || changed.length === 0) { return }
+		applyActiveFilter(changed,)
+		syncSelectionState()
+		syncHandledCount()
+	}
+
+	/**
 	 * Outlines the queue items matching the criteria and counts them. A filter preview tests every item
 	 * not hidden by hand or by a rule, since applying replaces any current filter; a select preview tests
 	 * only the items on screen, since only those can be selected. `null` clears the outline.
@@ -453,16 +476,16 @@ export function createModtoolsHandlers (
 
 	/**
 	 * Reflects a single-item action taken on this page: deselects the item, decrements the modbar
-	 * count when the action resolves it out of the queue, then hides it (hide-after-action) or
-	 * recolors it to match the action.
+	 * count when the action resolves it out of the queue, recolors it to match the action, hides it
+	 * (hide-after-action), and re-tests it against the standing filter.
 	 * @param thing The actioned queue item.
 	 * @param resolvesItem Whether the action takes the item out of the queue.
-	 * @param color The action highlight class to apply when not hiding, or null for none.
+	 * @param resolution How the action resolved the item, or null when it only changed its reports.
 	 */
 	function resolveThingLocally (
 		thing: Element,
 		resolvesItem: boolean,
-		color: 'approved' | 'removed' | 'spammed' | null,
+		resolution: Resolution | null,
 	): void {
 		const cb = getThingCheckbox(thing,)
 		if (cb) { cb.checked = false }
@@ -475,14 +498,13 @@ export function createModtoolsHandlers (
 		}
 		// Reconcile other items with the mod log (e.g. actioned by another mod meanwhile).
 		void syncModlogActions()
+		if (resolution) { markResolution(thing, resolution,) }
 		if (hideActionedItems) {
 			log.debug('hiding item',)
 			thing.classList.add('toolbox-mm-hidden',)
 			syncHiddenCount()
-		} else if (color) {
-			thing.classList.remove('removed', 'spammed', 'approved',)
-			thing.classList.add(color,)
 		}
+		refreshActiveFilter([thing,],)
 	}
 
 	/** Counts all hidden things and pushes the count to the toolbar controls. */
@@ -666,11 +688,15 @@ export function createModtoolsHandlers (
 					},),)
 
 					actioned.forEach((thing,) => {
-						thing.classList.remove('flaired', 'spammed', 'removed', 'approved',)
-						thing.classList.add(approve ? 'approved' : spam ? 'spammed' : 'removed',)
+						if (ignore) {
+							thing.classList.add(reportsIgnoredClass,)
+						} else {
+							markResolution(thing, approve ? 'approved' : spam ? 'spammed' : 'removed',)
+						}
 						if (hideActionedItems) { thing.classList.add('toolbox-mm-hidden',) }
 					},)
 					if (hideActionedItems) { syncHiddenCount() }
+					refreshActiveFilter(actioned,)
 					// Ignoring reports only resolves items out of the queue when auto-approve on ignore
 					// is enabled; approve/remove/spam always do.
 					if (!ignore || approveOnIgnore) {
@@ -866,7 +892,8 @@ export function createModtoolsHandlers (
 		const checks = getAllThingCheckboxes().filter((cb,) =>
 			getComputedStyle(getThingFromDescendant(cb,)!,).display !== 'none'
 		)
-		allSelected = checks.every((cb,) => cb.checked)
+		// With nothing left on screen `every` is vacuously true, which would tick incoming items.
+		allSelected = checks.length > 0 && checks.every((cb,) => cb.checked)
 		const selected = checks.filter((cb,) => cb.checked).length
 		controls?.setSelectAll(allSelected, !!selected && !allSelected,)
 		controls?.setSelectedCount(selected,)
@@ -890,7 +917,7 @@ export function createModtoolsHandlers (
 	async function syncModlogActions (): Promise<number> {
 		if (modlogSyncing) { return 0 }
 		modlogSyncing = true
-		let resolved = 0
+		const resolved: Element[] = []
 		try {
 			type ModLogChild = {
 				data?: {target_fullname?: string; action?: string; mod?: string; created_utc?: number}
@@ -947,16 +974,17 @@ export function createModtoolsHandlers (
 					return
 				}
 				applyModlogActionToThing(thing, entry.family, entry.spam, entry.mod,)
-				resolved += 1
+				resolved.push(thing,)
 			},)
-			if (resolved > 0) {
-				decrementQueueCounter(resolved,)
+			if (resolved.length > 0) {
+				decrementQueueCounter(resolved.length,)
+				refreshActiveFilter(resolved,)
 				syncHandledCount()
 			}
 		} finally {
 			modlogSyncing = false
 		}
-		return resolved
+		return resolved.length
 	}
 
 	function processNewThings (newThings: NodeListOf<Element> | Element[],) {
@@ -1061,14 +1089,20 @@ export function createModtoolsHandlers (
 			const action = button.getAttribute('data-event-action',)
 			const resolvesItem = action === 'approve' || action === 'remove' || action === 'spam'
 				|| (action === 'ignorereports' && approveOnIgnore)
-			const color = button.classList.contains('negative',)
+			const togglesReports = isIgnoreReportsAction(action,)
+			// The native button has just toggled, so from here on it alone says whether reports are ignored.
+			if (togglesReports) { thing.classList.remove(reportsIgnoredClass,) }
+			// The reports toggle is a `.neutral` button like remove, but it doesn't remove the item.
+			const resolution = togglesReports
+				? null
+				: button.classList.contains('negative',)
 				? 'spammed'
 				: button.classList.contains('neutral',)
 				? 'removed'
 				: button.classList.contains('positive',)
 				? 'approved'
 				: null
-			resolveThingLocally(thing, resolvesItem, color,)
+			resolveThingLocally(thing, resolvesItem, resolution,)
 		},
 
 		/**
@@ -1082,9 +1116,15 @@ export function createModtoolsHandlers (
 			const {thingId,} = detail
 			const spam = 'spam' in detail && detail.spam === true
 			const thing = getThings().find((t,) => getThingFullname(t,) === thingId)
-			// Already counted (e.g. reconciled from the mod log first) - don't resolve it twice.
-			if (!thing || thing.classList.contains('toolbox-modlog-actioned',)) { return }
-			resolveThingLocally(thing, true, spam ? 'spammed' : 'removed',)
+			if (!thing) { return }
+			const resolution = spam ? 'spammed' : 'removed'
+			// Already counted (e.g. approved here first) - record the removal, but don't resolve it twice.
+			if (thing.classList.contains('toolbox-modlog-actioned',)) {
+				markResolution(thing, resolution,)
+				refreshActiveFilter([thing,],)
+				return
+			}
+			resolveThingLocally(thing, true, resolution,)
 		},
 	}
 }

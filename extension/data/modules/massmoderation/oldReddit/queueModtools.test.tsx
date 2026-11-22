@@ -78,7 +78,7 @@ const negativeTextFeedback = vi.hoisted(() => vi.fn())
 vi.mock('../../../store/feedback', () => ({negativeTextFeedback, positiveTextFeedback: vi.fn(),}),)
 
 import {removeThing,} from '../../../api/resources/things'
-import {emptyCriteria, type SelectFilterCriteria,} from '../schema'
+import {emptyCriteria, type ItemState, type SelectFilterCriteria,} from '../schema'
 import {createModtoolsHandlers,} from './queueModtools'
 
 const settings: MassModerationSettings = {
@@ -105,6 +105,7 @@ describe('queue modtools auto-refresh', () => {
 	let onToggleReports: ((expanded: boolean,) => void) | undefined
 	let onHideHandled: (() => void) | undefined
 	const setHandledCount = vi.fn()
+	const setSelectAll = vi.fn()
 	// The toolbar's select/filter callbacks, captured from its props.
 	let toolbar: {
 		onFilterApply: (criteria: SelectFilterCriteria,) => void
@@ -137,7 +138,7 @@ describe('queue modtools auto-refresh', () => {
 			props.onMount({
 				setHiddenCount: vi.fn(),
 				setHandledCount,
-				setSelectAll: vi.fn(),
+				setSelectAll,
 				setSelectedCount: vi.fn(),
 				triggerAutoRefresh: vi.fn(),
 			},)
@@ -656,6 +657,118 @@ describe('queue modtools auto-refresh', () => {
 			toolbar.onFilterClear()
 
 			expect(document.querySelector('.toolbox-mm-filtered',),).toBeNull()
+		})
+
+		const withState = (state: ItemState, negateStates = false,): SelectFilterCriteria => ({
+			...emptyCriteria(),
+			states: [state,],
+			negateStates,
+		})
+		const matchesOf = (state: ItemState,) => toolbar.onSelectFilterPreview(withState(state,), 'select',).matched
+		const isFiltered = (fullname: string,) => item(fullname,).classList.contains('toolbox-mm-filtered',)
+
+		it('re-tests an item against the standing filter when it is actioned', () => {
+			setBigModQueueHtml()
+			const handlers = createModtoolsHandlers({set: vi.fn(),} as unknown as Module, settings,)
+			toolbar.onFilterApply(withState('approved', true,),)
+			expect(isFiltered('t3_x',),).toBe(false,)
+
+			handlers.handlePrettyButton(document.querySelector('.positive',)!,)
+			expect(isFiltered('t3_x',),).toBe(true,)
+
+			handlers.handlePrettyButton(document.querySelector('.negative',)!,)
+			expect(isFiltered('t3_x',),).toBe(false,)
+		})
+
+		it('re-tests an item against the standing filter when the mod log shows it was handled', async () => {
+			setBigModQueueHtml()
+			const handlers = createModtoolsHandlers({set: vi.fn(),} as unknown as Module, settings,)
+			await handlers.syncModlogActions()
+			toolbar.onFilterApply(withState('handledElsewhere', true,),)
+			expect(isFiltered('t3_x',),).toBe(false,)
+
+			getModLog.mockResolvedValue({items: [loggedRemoval('othermod', 2,),], cursor: null,},)
+			await handlers.syncModlogActions()
+
+			expect(isFiltered('t3_x',),).toBe(true,)
+			// Already out of sight, so there is nothing left for "hide handled" to do.
+			expect(setHandledCount,).toHaveBeenLastCalledWith(0,)
+		})
+
+		it('re-tests bulk-actioned items against the standing filter', async () => {
+			setMixedQueue()
+			createModtoolsHandlers({set: vi.fn(),} as unknown as Module, settings,)
+			toolbar.onFilterApply(withState('removed', true,),)
+
+			await onActionButton?.('neutral',)
+
+			expect(isFiltered('t3_post',),).toBe(true,)
+			expect(checkbox('t3_post',).checked,).toBe(false,)
+			expect(isFiltered('t1_one',),).toBe(false,)
+		})
+
+		it('does not count everything as selected when the filter hides every item', () => {
+			setMixedQueue()
+			// The filter leaves nothing on screen, which jsdom only sees through the stylesheet.
+			const style = document.createElement('style',)
+			style.textContent = '.toolbox-mm-filtered { display: none; }'
+			document.body.append(style,)
+			createModtoolsHandlers({set: vi.fn(),} as unknown as Module, settings,)
+
+			toolbar.onFilterApply({...emptyCriteria(), users: {value: 'nobody', negate: false,},},)
+
+			expect(setSelectAll,).toHaveBeenLastCalledWith(false, false,)
+		})
+
+		it('reads an ignored report as ignored, not removed', () => {
+			setBigModQueueHtml()
+			const toggle = document.createElement('a',)
+			toggle.className = 'pretty-button neutral pressed'
+			toggle.dataset.eventAction = 'ignorereports'
+			document.querySelector('.big-mod-buttons',)!.append(toggle,)
+			const handlers = createModtoolsHandlers({set: vi.fn(),} as unknown as Module, settings,)
+
+			handlers.handlePrettyButton(toggle,)
+			expect([matchesOf('ignored',), matchesOf('removed',),],).toEqual([1, 0,],)
+
+			toggle.classList.remove('pressed',)
+			handlers.handlePrettyButton(toggle,)
+			expect(matchesOf('ignored',),).toBe(0,)
+		})
+
+		it('reads bulk-ignored reports as ignored, not removed', async () => {
+			setMixedQueue()
+			createModtoolsHandlers({set: vi.fn(),} as unknown as Module, settings,)
+
+			await onActionButton?.('ignore',)
+
+			expect([matchesOf('ignored',), matchesOf('removed',),],).toEqual([1, 0,],)
+		})
+
+		it('records how an item was resolved even when hiding it', () => {
+			setBigModQueueHtml()
+			const handlers = createModtoolsHandlers({set: vi.fn(),} as unknown as Module, {
+				...settings,
+				hideActionedItems: true,
+			},)
+
+			handlers.handlePrettyButton(document.querySelector('.positive',)!,)
+			expect(matchesOf('approved',),).toBe(0,)
+
+			item('t3_x',).classList.remove('toolbox-mm-hidden',)
+			expect(matchesOf('approved',),).toBe(1,)
+		})
+
+		it('reads an item approved and then removed through removal reasons as removed', () => {
+			setBigModQueueHtml()
+			const handlers = createModtoolsHandlers({set: vi.fn(),} as unknown as Module, settings,)
+			handlers.handlePrettyButton(document.querySelector('.positive',)!,)
+
+			handlers.handleThingRemoved(removedEvent('t3_x',),)
+
+			expect([matchesOf('approved',), matchesOf('removed',),],).toEqual([0, 1,],)
+			// Still only counted once.
+			expect(updateCounters,).toHaveBeenCalledOnce()
 		})
 
 		it('remembers the applied criteria', () => {

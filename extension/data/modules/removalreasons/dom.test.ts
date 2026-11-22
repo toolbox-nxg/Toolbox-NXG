@@ -679,7 +679,7 @@ describe('createRemovalReasonsHandlers', () => {
 		expect(removeButtons[1]!.textContent,).toBe('pending',)
 	})
 
-	it('shift-clicks old Reddit remove buttons directly and marks the thing spammed', async () => {
+	it('shift-clicks old Reddit remove buttons directly and marks the thing removed', async () => {
 		document.body.innerHTML = `
             <div class="thing link" data-fullname="t3_post" data-subreddit="testsub">
                 <span class="remove-button">
@@ -694,7 +694,7 @@ describe('createRemovalReasonsHandlers', () => {
 
 		expect(event.preventDefault,).toHaveBeenCalled()
 		expect(removeThing,).toHaveBeenCalledWith('t3_post', false,)
-		expect(document.querySelector('.thing',)!.classList.contains('spammed',),).toBe(true,)
+		expect(document.querySelector('.thing',)!.classList.contains('removed',),).toBe(true,)
 		expect(document.querySelector('.togglebutton',)!.textContent,).toBe('removed',)
 		expect(getApiThingInfo,).not.toHaveBeenCalled()
 		expect(showRemovalReasonsOverlay,).not.toHaveBeenCalled()
@@ -792,10 +792,10 @@ describe('createRemovalReasonsHandlers', () => {
 		await createRemovalReasonsHandlers(handlerSettings,).handleClick(event,)
 
 		expect(removeThing,).toHaveBeenCalledWith('t3_post', false,)
-		expect(document.querySelector('.thing',)!.classList.contains('spammed',),).toBe(true,)
+		expect(document.querySelector('.thing',)!.classList.contains('removed',),).toBe(true,)
 	})
 
-	it('shift-clicks the toolbox remove button directly and marks the thing spammed', async () => {
+	it('shift-clicks the toolbox remove button directly and marks the thing removed', async () => {
 		document.body.innerHTML = `
             <div class="thing link" data-fullname="t3_post" data-subreddit="testsub">
                 <a class="toolbox-removal-reason-remove" data-id="t3_post" data-subreddit="testsub">remove</a>
@@ -807,7 +807,7 @@ describe('createRemovalReasonsHandlers', () => {
 		await createRemovalReasonsHandlers(handlerSettings,).handleClick(event,)
 
 		expect(removeThing,).toHaveBeenCalledWith('t3_post', false,)
-		expect(document.querySelector('.thing',)!.classList.contains('spammed',),).toBe(true,)
+		expect(document.querySelector('.thing',)!.classList.contains('removed',),).toBe(true,)
 		expect(button.textContent,).toBe('removed',)
 		expect(showRemovalReasonsOverlay,).not.toHaveBeenCalled()
 	})
@@ -850,6 +850,26 @@ describe('createRemovalReasonsHandlers', () => {
 		expect(listener,).toHaveBeenCalledOnce()
 		expect(listener.mock.calls[0]![0].detail,).toEqual({thingId: 't3_post', spam: true,},)
 	})
+
+	it.each([
+		['remove', 'removed',],
+		['spam', 'spammed',],
+	],)('marks the thing after an overlay %s as %s', async (action, marked,) => {
+		document.body.innerHTML = `
+            <div class="thing link" data-fullname="t3_post" data-subreddit="testsub">
+                <span class="remove-button">
+                    <button class="togglebutton" data-event-action="${action}">${action}</button>
+                </span>
+            </div>
+        `
+		await createRemovalReasonsHandlers(handlerSettings,).handleClick(
+			makeClick(document.querySelector('.togglebutton',)!,),
+		)
+		showRemovalReasonsOverlay.mock.calls[0]![0].onRemoved()
+
+		const {classList,} = document.querySelector('.thing',)!
+		expect(['removed', 'spammed',].filter((name,) => classList.contains(name,)),).toEqual([marked,],)
+	},)
 
 	it('does not intercept clicks on buttons whose text only contains "remove" as a substring (e.g. "Removes" filter chip)', async () => {
 		document.body.innerHTML = `<button type="button">Removes</button>`

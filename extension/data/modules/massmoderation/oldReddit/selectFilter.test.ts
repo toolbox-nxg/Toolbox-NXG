@@ -89,13 +89,54 @@ describe('readThingFacts', () => {
 		const read = readThingFacts(thing(`
 			<div class="thing link self approved toolbox-modlog-handled-elsewhere">
 				<div class="entry">
-					<a class="pretty-button pressed" data-event-action="ignorereports">ignore reports</a>
+					<a class="pretty-button neutral pressed" data-event-action="ignorereports">ignore reports</a>
 				</div>
 			</div>
 		`,),)
 
 		expect(read.kinds,).toEqual(new Set(['textPost',],),)
 		expect(read.states,).toEqual(new Set(['handledElsewhere', 'approved', 'ignored',],),)
+	})
+
+	it('reads reports ignored in bulk', () => {
+		expect(readThingFacts(thing('<div class="thing link toolbox-mm-reports-ignored"></div>',),).states,).toEqual(
+			new Set(['ignored',],),
+		)
+	})
+
+	/** The states of a link with the given entry markup and extra classes. */
+	function statesOf (entry: string, extraClasses = '',) {
+		const html = `<div class="thing link ${extraClasses}"><div class="entry">${entry}</div></div>`
+		return [...readThingFacts(thing(html,),).states,]
+	}
+
+	it.each([
+		['approval checkmark', '<img class="approval-checkmark" title="approved by bob">', ['approved',],],
+		['approve button', '<form class="toggle approve-button"><span>approved</span></form>', ['approved',],],
+		['remove button', '<form class="toggle remove-button"><span>removed</span></form>', ['removed',],],
+		['spam button', '<form class="toggle remove-button"><span>spammed</span></form>', ['spammed',],],
+		['pressed approve button', '<a class="pretty-button positive pressed">approve</a>', ['approved',],],
+		['pressed remove button', '<a class="pretty-button neutral pressed">remove</a>', ['removed',],],
+		['pressed spam button', '<a class="pretty-button negative pressed">spam</a>', ['spammed',],],
+	],)('reads an action taken before the page loaded from its %s', (_name, entry, expected,) => {
+		expect(statesOf(entry,),).toEqual(expected,)
+	},)
+
+	it('reads nothing from mod buttons that have not been used', () => {
+		expect(statesOf(`
+			<form class="toggle approve-button"><a class="togglebutton">approve</a></form>
+			<form class="toggle remove-button"><input type="hidden" name="executed" value="removed">
+				<a class="togglebutton">remove</a></form>
+			<form class="toggle remove-button"><input type="hidden" name="executed" value="spammed">
+				<a class="togglebutton">spam</a></form>
+			<a class="pretty-button neutral" data-event-action="ignorereports">ignore reports</a>
+		`,),).toEqual([],)
+	})
+
+	it('lets a later removal override an earlier approval', () => {
+		expect(statesOf('<img class="approval-checkmark">', 'removed',),).toEqual(['removed',],)
+		expect(statesOf('<img class="approval-checkmark"><a class="pretty-button negative pressed">spam</a>',),)
+			.toEqual(['spammed',],)
 	})
 
 	it('falls back to the tagline time when there is no data-timestamp', () => {

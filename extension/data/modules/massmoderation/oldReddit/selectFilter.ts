@@ -16,6 +16,20 @@ import {type ItemKind, type ItemState, parseList, type SelectFilterCriteria, typ
 /** Marks a queue item the mod log shows was approved or removed outside this page; see the CSS fade. */
 export const handledElsewhereClass = 'toolbox-modlog-handled-elsewhere'
 
+/** Marks a queue item whose reports were ignored in bulk, which never presses its native button. */
+export const reportsIgnoredClass = 'toolbox-mm-reports-ignored'
+
+/** How a queue item was last resolved; also the class Toolbox puts on an item it recolors. */
+export type Resolution = 'approved' | 'removed' | 'spammed'
+
+/** Every {@link Resolution}. */
+export const resolutions: readonly Resolution[] = ['approved', 'removed', 'spammed',]
+
+/** Whether a native button's event action is the reports toggle: "ignorereports" or "unignorereports". */
+export function isIgnoreReportsAction (action: string | null,): boolean {
+	return action?.includes('ignorereports',) ?? false
+}
+
 /** Everything the matcher reads from one queue item, lowercased where matching is case-insensitive. */
 export interface ThingFacts {
 	kinds: Set<ItemKind>
@@ -36,6 +50,34 @@ export interface ThingFacts {
 /** Whether a pressed native button with the given event action shows on the item's own entry. */
 function hasPressedButton (thing: Element, selector: string,): boolean {
 	return !!thing.querySelector(`:scope > .entry .pretty-button.pressed${selector}`,)
+}
+
+/** Whether a native flat-list button on the item's own entry reads as already used, e.g. "removed". */
+function hasUsedFlatListButton (thing: Element, selector: string, label: Resolution,): boolean {
+	return Array.from(thing.querySelectorAll(`:scope > .entry ${selector}`,),)
+		.some((button,) => button.textContent?.toLowerCase().includes(label,))
+}
+
+/**
+ * Reads how an item was last resolved, whether on this page or before it loaded. Toolbox's own class
+ * wins: it is updated on every action here, while Reddit's approval checkmark, for one, outlives a
+ * later removal. The checkmark comes last for the same reason.
+ */
+function readResolution (thing: Element,): Resolution | null {
+	const marked = resolutions.find((resolution,) => thing.classList.contains(resolution,))
+	if (marked) { return marked }
+
+	if (hasPressedButton(thing, '.positive',)) { return 'approved' }
+	// The ignore reports toggle is `.neutral` too.
+	if (hasPressedButton(thing, '.neutral:not([data-event-action*="ignorereports"])',)) { return 'removed' }
+	if (hasPressedButton(thing, '.negative',)) { return 'spammed' }
+
+	// Reddit's spam button is also a `.remove-button`.
+	if (hasUsedFlatListButton(thing, '.remove-button', 'spammed',)) { return 'spammed' }
+	if (hasUsedFlatListButton(thing, '.remove-button', 'removed',)) { return 'removed' }
+	if (hasUsedFlatListButton(thing, '.approve-button', 'approved',)) { return 'approved' }
+
+	return thing.querySelector(':scope > .entry .approval-checkmark',) ? 'approved' : null
 }
 
 /**
@@ -83,13 +125,13 @@ export function readThingFacts (thing: Element,): ThingFacts {
 		states.add('spamFiltered',)
 	}
 	if (classList.contains(handledElsewhereClass,)) { states.add('handledElsewhere',) }
-	// Toolbox colors items actioned on this page (queueModtools); a pressed native button covers an
-	// action taken before Toolbox recolored the item.
-	if (classList.contains('approved',) || hasPressedButton(thing, '.positive',)) { states.add('approved',) }
-	if (classList.contains('removed',) || hasPressedButton(thing, '.neutral',)) { states.add('removed',) }
-	if (classList.contains('spammed',) || hasPressedButton(thing, '.negative',)) { states.add('spammed',) }
-	// `*=` covers both "ignorereports" and "unignorereports".
-	if (hasPressedButton(thing, '[data-event-action*="ignorereports"]',)) { states.add('ignored',) }
+	const resolution = readResolution(thing,)
+	if (resolution) { states.add(resolution,) }
+	if (
+		classList.contains(reportsIgnoredClass,) || hasPressedButton(thing, '[data-event-action*="ignorereports"]',)
+	) {
+		states.add('ignored',)
+	}
 
 	const author = thing.getAttribute('data-author',) ?? getThingAuthorEl(thing,)?.textContent?.trim() ?? null
 	const domain = thing.getAttribute('data-domain',) ?? (isComment ? null : getThingDomain(thing,))

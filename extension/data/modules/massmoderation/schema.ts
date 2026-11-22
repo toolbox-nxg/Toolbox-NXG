@@ -39,11 +39,11 @@ export const itemKindLabels: Record<ItemKind, string> = {
 export const itemStateLabels: Record<ItemState, string> = {
 	spamFiltered: 'spam-filtered',
 	shadowbanned: 'shadow-banned',
-	handledElsewhere: 'handled by another mod',
-	approved: 'approved here',
-	removed: 'removed here',
-	spammed: 'spammed here',
-	ignored: 'reports ignored here',
+	handledElsewhere: 'handled elsewhere',
+	approved: 'approved',
+	removed: 'removed',
+	spammed: 'spammed',
+	ignored: 'reports ignored',
 }
 
 /** A free-text criterion, optionally negated ("is not" / "doesn't contain"). */

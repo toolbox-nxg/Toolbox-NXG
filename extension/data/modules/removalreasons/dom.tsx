@@ -348,7 +348,7 @@ function buildItemLink (subreddit: string, fullname: string,): string | undefine
 
 /**
  * Apply Toolbox's post-removal visual feedback in the light DOM: swap any prior action highlight
- * on the thing for the red `spammed` highlight, and relabel the toolbox remove button to "removed".
+ * on the thing for the `removed` or `spammed` highlight, and relabel the toolbox remove button to match.
  * Old Reddit is the only place the thing gets painted (new Reddit has no `.thing` to highlight), but
  * the button relabel works everywhere. Used by the quick shift-click removal paths that bypass the
  * overlay; the overlay path applies its own richer feedback in {@link onRemoved}.
@@ -356,13 +356,18 @@ function buildItemLink (subreddit: string, fullname: string,): string | undefine
  * @param thing The removed thing element, or null when it can't be resolved (e.g. new Reddit).
  * @param button The toolbox remove button to relabel, or null to leave the button untouched
  *   (e.g. native Old Reddit toggle buttons that manage their own label).
- * @param label The text to write into the button - "removed" for a plain removal, "spammed" when
- *   the action removed as spam. Defaults to "removed".
+ * @param label The highlight class to apply and the text to write into the button - "removed" for a
+ *   plain removal, "spammed" when the action removed as spam. Defaults to "removed".
+ *   Mass Moderation's select panel reads the class, so it has to say which it was.
  */
-function markRemovedFeedback (thing: HTMLElement | null, button: HTMLElement | null, label = 'removed',) {
+function markRemovedFeedback (
+	thing: HTMLElement | null,
+	button: HTMLElement | null,
+	label: 'removed' | 'spammed' = 'removed',
+) {
 	if (thing) {
-		thing.classList.remove('flaired', 'removed', 'approved',)
-		thing.classList.add('spammed',)
+		thing.classList.remove('flaired', 'removed', 'spammed', 'approved',)
+		thing.classList.add(label,)
 	}
 	if (button) {
 		button.textContent = label
@@ -575,7 +580,9 @@ export function createRemovalReasonsHandlers ({
 				?? document.querySelector<HTMLElement>(`[data-fullname="${thingID}"]`,)
 			let resSelected: HTMLElement | null = null
 			if (thing) {
-				markRemovedFeedback(thing, null,)
+				// Adding a reason to an item that was already removed as spam doesn't change that.
+				const stillSpam = isAddRemovalReason && thing.classList.contains('spammed',)
+				markRemovedFeedback(thing, null, spam || stillSpam ? 'spammed' : 'removed',)
 				resSelected = thing.classList.contains('res-selected',)
 					? thing
 					: thing.querySelector<HTMLElement>('.res-selected',)
@@ -604,7 +611,7 @@ export function createRemovalReasonsHandlers ({
 			// disconnects at module cleanup when the thing is never un-removed.
 			if (thing && pendingRemoveButton) {
 				const stopObserving = lifecycle.observe(thing, () => {
-					if (!thing.classList.contains('spammed',)) {
+					if (!thing.classList.contains('spammed',) && !thing.classList.contains('removed',)) {
 						void stopObserving()
 						pendingRemoveButton.textContent = originalRemoveButtonText
 						pendingRemoveButton.style.opacity = ''
