@@ -19,14 +19,17 @@ import {postLink,} from '../../../api/resources/submissions'
 import {
 	approveThing,
 	distinguishThing,
+	getThingInfo,
 	lock,
 	removeThing,
 	sendOfficialRemovalMessage,
 } from '../../../api/resources/things'
-import {removalReasons,} from '../../../framework/moduleIds'
+import {removalReasons, utils,} from '../../../framework/moduleIds'
+import {negativeTextFeedback,} from '../../../store/feedback'
 import {delay,} from '../../../util/data/async'
 import {removeQuotes,} from '../../../util/data/string'
 import createLogger from '../../../util/infra/logging'
+import {getSettingAsync,} from '../../../util/persistence/settings'
 import type {RemovalTarget,} from '../../../util/wiki/schemas/proposals/schema'
 import {type UserNoteColor,} from '../../../util/wiki/schemas/usernotes/schema'
 import {removeAllBanNotice,} from '../../shared/banMacros/schema'
@@ -61,8 +64,49 @@ import type {NoteDestination,} from '../schema'
 
 const log = createLogger(removalReasons,)
 
-/** Pause before retrying a ModTeam reply Reddit refused right after the removal. */
-export const officialReplyRetryDelayMs = 1500
+/**
+ * Pauses before each retry of a ModTeam reply Reddit refused right after the removal. Reddit can
+ * take several seconds to see the item as removed, so the waits grow; about ten seconds in all.
+ */
+export const officialReplyRetryDelaysMs = [1500, 3000, 5000,] as const
+
+/** Wait before reading a removal back, so normal propagation isn't reported as a failure. */
+export const removalReadBackDelayMs = 3000
+
+/**
+ * Debug/developer-mode diagnostic: reads the item back after a removal and says so when Reddit
+ * accepted the removal but has not applied it. Reddit has answered `/api/remove` with success
+ * while holding the removal for many minutes, which leaves the item up and makes the ModTeam
+ * reply fail with INVALID_ID. Reports only; never changes the removal flow.
+ * @param subreddit Subreddit the item is in.
+ * @param fullname Fullname of the removed item.
+ */
+async function checkRemovalApplied (subreddit: string, fullname: string,): Promise<void> {
+	// Runs detached from the removal, so nothing here may reject - including the settings read.
+	try {
+		const [debugMode, devMode,] = await Promise.all([
+			getSettingAsync(utils, 'debugMode', false,),
+			getSettingAsync(utils, 'devMode', false,),
+		],)
+		if (!debugMode && !devMode) { return }
+		await delay(removalReadBackDelayMs,)
+		const thing = (await getThingInfo(subreddit, fullname,)).data.children[0]
+		if (!thing) {
+			log.warn(`removal read-back: ${fullname} not found`,)
+			return
+		}
+		const {removed, spam, banned_by: bannedBy,} = thing.data
+		if (removed === true || spam === true) { return }
+		log.warn(`removal read-back: Reddit has not applied the removal of ${fullname}`, {
+			removed,
+			spam,
+			bannedBy,
+		},)
+		negativeTextFeedback(`Reddit accepted the removal of ${fullname} but has not applied it yet`,)
+	} catch (error) {
+		log.warn(`removal read-back of ${fullname} failed:`, await describeRequestError(error,),)
+	}
+}
 
 /**
  * Renders a failed API call as status plus response body, for log lines that are the only
@@ -207,6 +251,7 @@ export async function submitRemoval (
 	} catch {
 		return {ok: false, error: removeError,}
 	}
+	void checkRemovalApplied(data.subreddit, data.fullname,)
 
 	// Native-reasons fallback: register the selected Reddit reason(s) in the mod log now that
 	// the item is removed. This only records the reason - the user message is still delivered
@@ -381,9 +426,10 @@ export async function submitRemoval (
 		const notifyByModmail = !issueBan && (reasonType === 'pm' || reasonType === 'both')
 		const notifyByReply = reasonType === 'reply' || reasonType === 'both'
 
-		// Reddit sometimes refuses the ModTeam reply ("Cannot do this as <sub>-ModTeam") when it
-		// lands right after the removal. A refusal writes nothing, so it is retried once after a
-		// pause; a network failure is not, since that reply may have been posted anyway.
+		// Reddit refuses the ModTeam reply until it sees the item as removed, which can lag the
+		// removal by seconds: it answers "Cannot do this as <sub>-ModTeam" or INVALID_ID ("The
+		// specified id is invalid"). A refusal writes nothing, so it is retried after growing
+		// pauses; a network failure is not, since that reply may have been posted anyway.
 		const sendReplyAsSubreddit = async () => {
 			const send = () =>
 				sendOfficialRemovalMessage({
@@ -392,13 +438,19 @@ export async function submitRemoval (
 					lockComment: actionLockComment,
 				},)
 			try {
-				try {
-					await send()
-				} catch (error) {
-					if (!isRedditRefusal(error,)) { throw error }
-					log.warn(`ModTeam reply to ${data.fullname} refused; retrying:`, await describeRedditError(error,),)
-					await delay(officialReplyRetryDelayMs,)
-					await send()
+				for (let attempt = 0;; attempt++) {
+					try {
+						await send()
+						break
+					} catch (error) {
+						const pause = officialReplyRetryDelaysMs[attempt]
+						if (pause === undefined || !isRedditRefusal(error,)) { throw error }
+						log.warn(
+							`ModTeam reply to ${data.fullname} refused; retrying:`,
+							await describeRedditError(error,),
+						)
+						await delay(pause,)
+					}
 				}
 			} catch (error) {
 				const detail = await describeRedditError(error,)

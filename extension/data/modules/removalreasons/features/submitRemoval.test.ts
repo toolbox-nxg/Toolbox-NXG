@@ -21,9 +21,22 @@ const updateUserNotes = vi.hoisted(() => vi.fn())
 const publishSubredditNotes = vi.hoisted(() => vi.fn())
 const createModNote = vi.hoisted(() => vi.fn())
 const removeAllUserContent = vi.hoisted(() => vi.fn())
+const getThingInfo = vi.hoisted(() => vi.fn())
+const getSettingAsync = vi.hoisted(() => vi.fn())
+const negativeTextFeedback = vi.hoisted(() => vi.fn())
 
 vi.mock('webextension-polyfill', () => ({
 	default: {runtime: {getURL: (path: string,) => `chrome-extension://fake/${path}`,},},
+}),)
+
+vi.mock('../../../util/persistence/settings', async (importOriginal,) => ({
+	...await importOriginal<typeof import('../../../util/persistence/settings')>(),
+	getSettingAsync,
+}),)
+
+vi.mock('../../../store/feedback', async (importOriginal,) => ({
+	...await importOriginal<typeof import('../../../store/feedback')>(),
+	negativeTextFeedback,
 }),)
 
 vi.mock('../../../api/resources/comments', () => ({postComment,}),)
@@ -43,6 +56,7 @@ vi.mock('../../../api/resources/submissions', () => ({postLink,}),)
 vi.mock('../../../api/resources/things', () => ({
 	approveThing,
 	distinguishThing,
+	getThingInfo,
 	lock,
 	removeThing,
 	sendOfficialRemovalMessage,
@@ -140,6 +154,8 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	clearMessageLinks()
 	removeThing.mockResolvedValue({},)
+	// Debug and developer mode off unless a test turns one on.
+	getSettingAsync.mockResolvedValue(false,)
 	applyNativeRemovalReason.mockResolvedValue(undefined,)
 	createModNote.mockResolvedValue({},)
 	postComment.mockResolvedValue({fullname: 't1_reply',},)
@@ -356,7 +372,7 @@ describe('submitRemoval reply as the subreddit', () => {
 		)
 	})
 
-	it('retries once when Reddit refuses the reply, then succeeds', async () => {
+	it('retries when Reddit refuses the reply, then succeeds', async () => {
 		sendOfficialRemovalMessage
 			.mockRejectedValueOnce(httpRefusal(400, {message: 'Cannot do this as testsub-ModTeam',},),)
 			.mockResolvedValueOnce(undefined,)
@@ -367,14 +383,32 @@ describe('submitRemoval reply as the subreddit', () => {
 		expect(sendOfficialRemovalMessage,).toHaveBeenCalledTimes(2,)
 	})
 
-	it('reports Reddit\'s own reason when the retry is refused too, and still locks', async () => {
+	it('keeps retrying while Reddit does not yet see the item as removed', async () => {
+		const invalidId = () =>
+			httpRefusal(400, {
+				explanation: 'The specified id is invalid',
+				message: 'Bad Request',
+				reason: 'INVALID_ID',
+			},)
+		sendOfficialRemovalMessage
+			.mockRejectedValueOnce(invalidId(),)
+			.mockRejectedValueOnce(invalidId(),)
+			.mockResolvedValueOnce(undefined,)
+
+		const result = await submitRemoval(asSubreddit(), () => {},)
+
+		expect(result.ok,).toBe(true,)
+		expect(sendOfficialRemovalMessage,).toHaveBeenCalledTimes(3,)
+	})
+
+	it('reports Reddit\'s own reason when every retry is refused, and still locks', async () => {
 		sendOfficialRemovalMessage.mockRejectedValue(
 			new RedditApiError([['FORBIDDEN', 'Cannot do this as testsub-ModTeam',],],),
 		)
 
 		const result = await submitRemoval(asSubreddit({actionLockThread: true,},), () => {},)
 
-		expect(sendOfficialRemovalMessage,).toHaveBeenCalledTimes(2,)
+		expect(sendOfficialRemovalMessage,).toHaveBeenCalledTimes(4,)
 		expect(lock,).toHaveBeenCalledWith('t1_comment',)
 		expect(result,).toEqual({
 			ok: false,
@@ -401,5 +435,42 @@ describe('submitRemoval reply as the subreddit', () => {
 			ok: false,
 			error: 'errors: failed to post reply as ModTeam account (Failed to fetch); failed to lock post',
 		},)
+	})
+})
+
+describe('submitRemoval removal read-back', () => {
+	/** Turns on the named Utils setting only. */
+	const enable = (name: 'debugMode' | 'devMode',) =>
+		getSettingAsync.mockImplementation((_module: string, setting: string,) => Promise.resolve(setting === name,))
+	/** A `/api/info` answer for the removed comment. */
+	const infoWith = (data: Record<string, unknown>,) => ({data: {children: [{kind: 't1', data,},], after: null,},})
+
+	it('does not read the item back outside debug and developer mode', async () => {
+		await submitRemoval(makeParams(), () => {},)
+		await new Promise((resolve,) => setTimeout(resolve, 0,))
+
+		expect(getThingInfo,).not.toHaveBeenCalled()
+	})
+
+	it('warns in debug mode when Reddit has not applied the removal', async () => {
+		enable('debugMode',)
+		getThingInfo.mockResolvedValue(infoWith({removed: false, spam: false, banned_by: null,},),)
+
+		const result = await submitRemoval(makeParams(), () => {},)
+
+		expect(result.ok,).toBe(true,)
+		await vi.waitFor(() => expect(negativeTextFeedback,).toHaveBeenCalledOnce())
+		expect(getThingInfo,).toHaveBeenCalledWith('testsub', 't1_comment',)
+	})
+
+	it('stays quiet in developer mode when the removal is applied', async () => {
+		enable('devMode',)
+		getThingInfo.mockResolvedValue(infoWith({removed: true, banned_by: 'testmod',},),)
+
+		await submitRemoval(makeParams(), () => {},)
+
+		await vi.waitFor(() => expect(getThingInfo,).toHaveBeenCalledOnce())
+		await new Promise((resolve,) => setTimeout(resolve, 0,))
+		expect(negativeTextFeedback,).not.toHaveBeenCalled()
 	})
 })
