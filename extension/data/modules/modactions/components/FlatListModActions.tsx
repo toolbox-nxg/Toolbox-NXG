@@ -293,7 +293,7 @@ export function FlatListModActions (
 				<ModActionButton
 					label="Distinguish"
 					title="Distinguish as moderator"
-					performedLabel="distinguished"
+					performedLabel="Distinguished"
 					capturedMessage="Distinguish sent for review"
 					run={() => proposeOrDistinguish(ctx, false,)}
 				/>
